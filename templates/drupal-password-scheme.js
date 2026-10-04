@@ -94,7 +94,7 @@ export default class DrupalPasswordScheme extends withDrupalSession(
    */
   async logout (...args) {
     return this.signOutWith(async () => {
-      await this.drupalLogout()
+      await this.endSession()
       return super.logout(...args)
     })
   }

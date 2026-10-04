@@ -143,7 +143,10 @@ It adds two auth strategies that can be used via the `$auth` plugin:
   A Drupal session already open in the browser refuses these credentials,
   rather than signing the visitor in as whoever left it there. A session this
   module opened is ended and the sign in retried, so an abandoned
-  authorisation does not lock anyone out. Any other session is refused, and
+  authorisation does not lock anyone out. That holds when the stored logout
+  token has gone stale too. Drupal refuses it, so the module asks
+  `/user/login_status` whether the session is still open, and if it is, ends
+  it the way it ends a session it did not open. Any other session is refused, and
   the error has `sessionInUse` set so a form can say why.
 
   Drupal core cannot end a session it did not issue a logout token for.

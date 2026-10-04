@@ -22,6 +22,9 @@ export const SESSION_ENDPOINTS = {
   // drupal/logout_token can, at `/session/logout/token`. Set, the token is
   // fetched there and the session ended through `drupalLogout`.
   logoutToken: null,
+  // Core's, answering 1 or 0. Asked when a logout is refused, because Drupal
+  // refuses both a session that has ended and a token that is not its own.
+  loginStatus: '/user/login_status?_format=json',
   // Unset: Drupal core has no route that ends a session it did not issue a
   // logout token for. A site that adds one points this at it. Tried only
   // when `logoutToken` is unset.
@@ -73,7 +76,7 @@ export const withDrupalSession = (Base) =>
       // logout with no cookie, Drupal answers 403 for the anonymous request, and
       // drupalLogout reads that 403 as the session already gone and drops the
       // token while the browser session lives on.
-      if (process.client) this.drupalLogout().catch(() => {})
+      if (process.client) this.endSession().catch(() => {})
       return super.reset(...args)
     }
 
@@ -181,18 +184,65 @@ export const withDrupalSession = (Base) =>
           withCredentials: true,
         })
       } catch (error) {
-        // 403 is Drupal saying the session has already ended, which is the
-        // outcome wanted. Anything else leaves it possibly alive.
+        // Anything but a 403 leaves the session possibly alive, and the token
+        // is the only way back to it.
         if (((error || {}).response || {}).status !== 403) return false
+
+        // Drupal answers 403 both when the session has already ended and when
+        // the token is not this session's: one left by an earlier sign-in, or
+        // by an older release. The token is no use either way; the login
+        // status says whether the session is still open.
+        this.discardLogoutToken(token)
+        return !(await this.drupalSignedIn())
       }
 
-      // Remove only the token that was sent. reset() ends a session without
-      // awaiting, so a concurrent sign-in may have stored a newer one, and
-      // clearing that would strand the new session with no token to end it.
+      this.discardLogoutToken(token)
+      return true
+    }
+
+    /**
+     * Ends the Drupal session this scheme opened, even when its stored token
+     * no longer matches: a session still open after the logout is refused is
+     * ended the way a session the scheme did not open is.
+     *
+     * @returns {boolean} Whether the session is now ended.
+     */
+    async endSession () {
+      const held = !!this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      if (await this.drupalLogout()) return true
+      return held ? this.endForeignSession() : false
+    }
+
+    /**
+     * Removes the logout token, if it is still the one given. reset() ends a
+     * session without awaiting, so a concurrent sign-in may have stored a
+     * newer one, and clearing that would strand the new session.
+     */
+    discardLogoutToken (token) {
       if (this.$auth.$storage.getUniversal(this.logoutTokenKey) === token) {
         this.$auth.$storage.removeUniversal(this.logoutTokenKey)
       }
-      return true
+    }
+
+    /**
+     * Whether Drupal still has this browser signed in. A failed check counts
+     * as signed in: carrying on as though a session ended when it may not
+     * have is the mistake this guards against.
+     *
+     * @returns {boolean} True unless Drupal answers that nobody is signed in.
+     */
+    async drupalSignedIn () {
+      try {
+        const { data } = await this.$auth.request({
+          method: 'get',
+          baseURL: '',
+          url: this.endpointOf('loginStatus'),
+          withCredentials: true,
+        })
+        return Number(data) !== 0
+      } catch (error) {
+        return true
+      }
     }
 
     /**

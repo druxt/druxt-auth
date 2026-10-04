@@ -34,4 +34,6 @@ export const proxyEntries = (baseUrl) => [
   ['/session/token', { target: baseUrl }],
   // drupal/logout_token's route, read the same way when `logoutToken` is set.
   ['/session/logout/token', { target: baseUrl }],
+  // Asked whether a session is still open when Drupal refuses a logout.
+  ['/user/login_status', { target: baseUrl }],
 ]
