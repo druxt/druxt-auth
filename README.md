@@ -240,21 +240,28 @@ Both of the following apply:
 
 ## Logging out
 
-`$auth.logout()` ends the frontend session and nothing else. Simple OAuth
-does not serve a revocation endpoint, so the tokens it issued stay valid until they
-expire, and the refresh token can still mint new access tokens for its whole
-lifetime. Ending them at logout needs a revocation route on the Drupal side
-([issue 2945273](https://www.drupal.org/project/simple_oauth/issues/2945273)
-carries a patch), called through the Nuxt proxy so it shares the frontend
-origin.
+`$auth.logout()` ends the Drupal session when the scheme opened one, signs
+out of **nuxt/auth**, then revokes the access and refresh tokens and removes
+the storage keys **nuxt/auth** leaves holding `"false"`, from cookies and
+localStorage both.
 
-It also leaves its own storage keys behind, in both cookies and localStorage,
-holding the string `"false"`. The keys are named for the strategy, so
-`auth._token.drupal-authorization_code`, not `auth._token.druxt`.
+Revoking needs a revocation endpoint on Drupal. Simple OAuth has none;
+[Simple OAuth Revoke](https://www.drupal.org/project/simple_oauth_revoke)
+adds `POST /oauth/revoke`. Without it the request fails quietly and the
+tokens stay valid until they expire, which is how a sign-out behaved before.
+Set `endpoints.revoke: false` on a strategy to send nothing.
 
-`example/nuxt/pages/user/logout.vue` is a logout page that clears them and
-forces a full page load, which is also what empties the DruxtStore of content
-fetched while logged in.
+| Strategy                    | Revokes through                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `drupal-password`           | `/_auth/drupal-password/revoke`, a server route that adds the consumer's secret as the token route does |
+| `drupal-authorization_code` | `/oauth/revoke` on the site's origin with the API proxy on, otherwise on Drupal's                       |
+
+A failed revocation never stops the sign-out. The logout token stays stored
+while Drupal's own logout has not succeeded, so a later sign-out can still
+end that session.
+
+Emptying the DruxtStore of content fetched while signed in is left to the
+site: reload the page once `logout()` resolves.
 
 ## Signing in
 

@@ -230,6 +230,95 @@ export const withDrupalSession = (Base) =>
     }
 
     /**
+     * Signs out the way `logout` does, then spends the tokens and removes
+     * the storage auth-next leaves behind.
+     *
+     * The tokens are read first, because the reset inside `logout` discards
+     * them. Revoking is best effort: a backend that is down, or has no
+     * revocation route, still signs the visitor out here.
+     *
+     * @param {Function} logout - The scheme's own sign-out, awaited.
+     * @returns {*} What `logout` returned.
+     */
+    async signOutWith (logout) {
+      const tokens = this.tokensToRevoke()
+      const result = await logout()
+      await this.revokeTokens(tokens)
+      this.clearStorage()
+      return result
+    }
+
+    /**
+     * The access and refresh tokens, as Drupal issued them.
+     *
+     * @returns {Array<[string, string]>} `[token_type_hint, token]` pairs.
+     */
+    tokensToRevoke () {
+      const type = (this.options.token || {}).type
+      const bare = (value) =>
+        type && typeof value === 'string' && value.startsWith(type + ' ')
+          ? value.slice(type.length + 1)
+          : value
+      return [
+        ['access_token', bare(this.token && this.token.get())],
+        ['refresh_token', this.refreshToken && this.refreshToken.get()],
+      ].filter(([, token]) => typeof token === 'string' && token !== '')
+    }
+
+    /**
+     * Revokes each token through RFC 7009, at `endpoints.revoke`. Unset or
+     * `false`, nothing is sent.
+     *
+     * @param {Array<[string, string]>} tokens - From `tokensToRevoke()`.
+     */
+    async revokeTokens (tokens) {
+      const url = this.options.endpoints.revoke
+      if (!url) return
+      for (const [hint, token] of tokens) {
+        try {
+          await this.$auth.request({
+            method: 'post',
+            baseURL: '',
+            url,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            data: new URLSearchParams({
+              token,
+              token_type_hint: hint,
+              client_id: String(this.options.clientId || ''),
+            }).toString(),
+          })
+        } catch (error) {
+          // Left valid until it expires, which is where it was before.
+        }
+      }
+    }
+
+    /**
+     * Removes the keys auth-next's reset leaves holding `false`, from
+     * cookies and localStorage. The in-memory state keeps the reset values,
+     * which the running app reads. The logout token is left alone: it is
+     * kept on purpose while a Drupal session may still be open.
+     */
+    clearStorage () {
+      const { token = {}, refreshToken = {} } = this.options
+      const keys = [
+        token.prefix && token.prefix + this.name,
+        token.expirationPrefix && token.expirationPrefix + this.name,
+        refreshToken.prefix && refreshToken.prefix + this.name,
+        refreshToken.expirationPrefix &&
+          refreshToken.expirationPrefix + this.name,
+        this.name + '.state',
+        this.name + '.pkce_state',
+        this.name + '.pkce_code_verifier',
+      ].filter(Boolean)
+      const storage = this.$auth.$storage
+      for (const key of keys) {
+        storage.removeCookie(key)
+        storage.removeLocalStorage(key)
+      }
+    }
+
+    /**
      * Asks Drupal to email a password reset link. Drupal answers the same
      * whether or not the address has an account.
      *

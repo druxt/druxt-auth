@@ -40,6 +40,8 @@ describe('DrupalPasswordScheme', () => {
         removeUniversal: jest.fn((key) => {
           delete storage[key]
         }),
+        removeCookie: jest.fn(),
+        removeLocalStorage: jest.fn(),
       },
     }
     // The grant itself is the refresh scheme's. Spied, so a test can tell

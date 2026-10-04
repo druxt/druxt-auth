@@ -16,6 +16,7 @@ Object {
         "authorization": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationBackend": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationSameOrigin": "/oauth/authorize",
+        "revoke": "/oauth/revoke",
         "token": "/oauth/token",
         "userInfo": "/oauth/userinfo",
       },
@@ -34,6 +35,7 @@ Object {
           "baseURL": "",
           "url": "/_auth/drupal-password/token",
         },
+        "revoke": "/_auth/drupal-password/revoke",
         "token": "https://demo-api.druxtjs.org/oauth/token",
         "user": Object {
           "method": "post",
@@ -78,6 +80,7 @@ Object {
         "authorization": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationBackend": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationSameOrigin": "/oauth/authorize",
+        "revoke": "/oauth/revoke",
         "token": "/oauth/token",
         "userInfo": "/oauth/userinfo",
       },
@@ -96,6 +99,7 @@ Object {
           "baseURL": "",
           "url": "/_auth/drupal-password/token",
         },
+        "revoke": "/_auth/drupal-password/revoke",
         "token": "https://demo-api.druxtjs.org/oauth/token",
         "user": Object {
           "method": "post",
@@ -140,6 +144,7 @@ Object {
         "authorization": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationBackend": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationSameOrigin": "/oauth/authorize",
+        "revoke": "/oauth/revoke",
         "token": "/oauth/token",
         "userInfo": "/oauth/userinfo",
       },
@@ -158,6 +163,7 @@ Object {
           "baseURL": "",
           "url": "/_auth/drupal-password/token",
         },
+        "revoke": "/_auth/drupal-password/revoke",
         "token": "https://demo-api.druxtjs.org/oauth/token",
         "user": Object {
           "method": "post",
@@ -201,6 +207,7 @@ Object {
       "endpoints": Object {
         "authorization": "https://demo-api.druxtjs.org/oauth/authorize",
         "authorizationBackend": "https://demo-api.druxtjs.org/oauth/authorize",
+        "revoke": "https://demo-api.druxtjs.org/oauth/revoke",
         "token": "https://demo-api.druxtjs.org/oauth/token",
         "userInfo": "https://demo-api.druxtjs.org/oauth/userinfo",
       },
@@ -219,6 +226,7 @@ Object {
           "baseURL": "",
           "url": "/_auth/drupal-password/token",
         },
+        "revoke": "/_auth/drupal-password/revoke",
         "token": "https://demo-api.druxtjs.org/oauth/token",
         "user": Object {
           "method": "post",

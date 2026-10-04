@@ -56,9 +56,11 @@ export default class DrupalScheme extends withDrupalSession(Oauth2Scheme) {
   }
 
   async logout () {
-    // Signing out locally happens either way. A Drupal session this could
-    // not reach is not a reason to strand the visitor signed in here.
-    await this.drupalLogout()
-    return super.logout()
+    return this.signOutWith(async () => {
+      // Signing out locally happens either way. A Drupal session this could
+      // not reach is not a reason to strand the visitor signed in here.
+      await this.drupalLogout()
+      return super.logout()
+    })
   }
 }

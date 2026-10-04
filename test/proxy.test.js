@@ -66,6 +66,10 @@ describe('The proxy entries', () => {
     expect(proxied('POST', '/oauth/token')).toBe(true)
   })
 
+  test('carry the revocation, which the browser makes at sign-out', () => {
+    expect(proxied('POST', '/oauth/revoke')).toBe(true)
+  })
+
   test('take the session paths for POST only, so the pages still render', () => {
     // Drupal's JSON routes for all three are POST (user.login.http,
     // user.logout.http, user.pass.http). A GET has to reach whatever page

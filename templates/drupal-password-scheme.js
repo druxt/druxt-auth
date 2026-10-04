@@ -88,11 +88,14 @@ export default class DrupalPasswordScheme extends withDrupalSession(
 
   /**
    * Ends the Drupal session too, when one was opened, then signs out the
-   * way the refresh scheme does. Without a logout token there is nothing
-   * to end and nothing is requested, so a token-only site pays nothing.
+   * way the refresh scheme does, revokes the tokens and clears storage.
+   * Without a logout token there is no session to end and none is
+   * requested.
    */
   async logout (...args) {
-    await this.drupalLogout()
-    return super.logout(...args)
+    return this.signOutWith(async () => {
+      await this.drupalLogout()
+      return super.logout(...args)
+    })
   }
 }

@@ -32,6 +32,8 @@ describe('DrupalScheme', () => {
         removeUniversal: jest.fn((key) => {
           delete storage[key]
         }),
+        removeCookie: jest.fn(),
+        removeLocalStorage: jest.fn(),
       },
     }
   })
