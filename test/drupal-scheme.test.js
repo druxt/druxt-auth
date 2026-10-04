@@ -284,6 +284,56 @@ describe('DrupalScheme', () => {
     ])
   })
 
+  test('with drupal/logout_token, the token is fetched and core ends the session', async () => {
+    $auth.request
+      .mockRejectedValueOnce(
+        httpError(403, 'This route can only be accessed by anonymous users.')
+      )
+      .mockResolvedValueOnce({ data: 'logout-foreign\n' })
+      .mockResolvedValueOnce({ data: '' })
+      .mockResolvedValueOnce(loginResponse('logout-456'))
+
+    const s = scheme({
+      endpoints: {
+        logoutToken: '/session/logout/token',
+        sessionLogout: '/site/end-session',
+      },
+    })
+    await s.login({ credentials: { name: 'editor', pass: 'secret' } })
+
+    const calls = $auth.request.mock.calls.map((c) => c[0])
+    expect(calls.map((c) => c.url)).toEqual([
+      '/user/login?_format=json',
+      '/session/logout/token',
+      '/user/logout?_format=json',
+      '/user/login?_format=json',
+    ])
+    expect(calls[2]).toMatchObject({
+      method: 'post',
+      params: { token: 'logout-foreign' },
+    })
+    expect(storage['drupal-authorization_code.logout_token']).toBe('logout-456')
+  })
+
+  test('an empty or refused logout token leaves the refusal in place', async () => {
+    for (const answer of [
+      () => Promise.resolve({ data: '' }),
+      () => Promise.reject(httpError(403, 'Access denied')),
+    ]) {
+      $auth.request.mockReset()
+      $auth.request
+        .mockRejectedValueOnce(
+          httpError(403, 'This route can only be accessed by anonymous users.')
+        )
+        .mockImplementationOnce(answer)
+      await expect(
+        scheme({ endpoints: { logoutToken: '/session/logout/token' } }).login({
+          credentials: { name: 'editor', pass: 'secret' },
+        })
+      ).rejects.toMatchObject({ sessionInUse: true })
+    }
+  })
+
   test('a route that refuses leaves the refusal in place', async () => {
     $auth.request
       .mockRejectedValueOnce(

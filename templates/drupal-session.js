@@ -18,8 +18,13 @@ export const SESSION_ENDPOINTS = {
   drupalLogin: '/user/login?_format=json',
   drupalLogout: '/user/logout?_format=json',
   passwordReset: '/user/password?_format=json',
+  // Unset: Drupal core cannot hand an open session its logout token.
+  // drupal/logout_token can, at `/session/logout/token`. Set, the token is
+  // fetched there and the session ended through `drupalLogout`.
+  logoutToken: null,
   // Unset: Drupal core has no route that ends a session it did not issue a
-  // logout token for. A site that adds one points this at it.
+  // logout token for. A site that adds one points this at it. Tried only
+  // when `logoutToken` is unset.
   sessionLogout: null,
   // The verb that route answers on. POST because more routes accept it.
   sessionLogoutMethod: 'post',
@@ -193,14 +198,39 @@ export const withDrupalSession = (Base) =>
     /**
      * Ends a Drupal session this scheme did not open.
      *
-     * Only a site that provides a route for it can do this, so the endpoint
-     * is unset by default and the module ships nothing to serve it.
+     * Core cannot, so both ways are unset by default: `logoutToken`, for
+     * drupal/logout_token, or `sessionLogout`, for a route of the site's own.
      *
      * @returns {boolean} Whether the session is now ended.
      */
     async endForeignSession () {
-      const { sessionLogout, sessionLogoutMethod, csrfToken } =
+      const { logoutToken, sessionLogout, sessionLogoutMethod, csrfToken } =
         this.options.endpoints
+
+      if (logoutToken) {
+        try {
+          const { data } = await this.$auth.request({
+            method: 'get',
+            baseURL: '',
+            url: logoutToken,
+            withCredentials: true,
+          })
+          const token = String(data || '').trim()
+          if (!token) return false
+          // The request a session this scheme opened is ended with.
+          await this.$auth.request({
+            method: 'post',
+            baseURL: '',
+            url: this.endpointOf('drupalLogout'),
+            params: { token },
+            withCredentials: true,
+          })
+          return true
+        } catch (error) {
+          return false
+        }
+      }
+
       if (!sessionLogout) return false
 
       try {

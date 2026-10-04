@@ -146,9 +146,26 @@ It adds two auth strategies that can be used via the `$auth` plugin:
   authorisation does not lock anyone out. Any other session is refused, and
   the error has `sessionInUse` set so a form can say why.
 
-  Drupal core cannot end a session it did not issue a logout token for. Add a
-  route to the backend that can, point `sessionLogout` at it, and that session
-  is ended instead of refused. Writing the route is the site's job:
+  Drupal core cannot end a session it did not issue a logout token for.
+  [Logout Token](https://www.drupal.org/project/logout_token) gives an open
+  session its token, and the module then ends it with core's own logout, so
+  the session is ended instead of refused. Install it on the backend and point
+  `logoutToken` at its route:
+
+  ```js
+  auth: {
+    strategies: {
+      'drupal-authorization_code': {
+        endpoints: {
+          logoutToken: '/session/logout/token',
+        },
+      },
+    },
+  },
+  ```
+
+  A site with a route of its own that ends the session points
+  `sessionLogout` at it instead. It is tried only when `logoutToken` is unset:
 
   ```js
   auth: {

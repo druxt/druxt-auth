@@ -32,4 +32,6 @@ export const proxyEntries = (baseUrl) => [
   // fetched same-origin. Without the proxy, that fetch 404s on the site and
   // the documented `sessionLogout` route is never reached.
   ['/session/token', { target: baseUrl }],
+  // drupal/logout_token's route, read the same way when `logoutToken` is set.
+  ['/session/logout/token', { target: baseUrl }],
 ]
