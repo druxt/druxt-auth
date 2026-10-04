@@ -72,6 +72,10 @@ const page = await context.newPage()
 
 /** Every OAuth and JSON:API call the browser makes, with the grant type. */
 const calls = []
+const revocations = []
+context.on('request', (request) => {
+  if (/\/oauth\/revoke/.test(request.url())) revocations.push(request.url())
+})
 context.on('request', (request) => {
   const url = request.url()
   if (!/\/oauth\/(token|userinfo)|\/jsonapi/.test(url)) return
@@ -296,6 +300,7 @@ try {
   session = await state()
   const carried = { token: session.token, refresh: session.refreshToken }
   calls.length = 0
+  revocations.length = 0
   await page.evaluate(() => window.$nuxt.$auth.logout())
   await page.waitForTimeout(1500)
   const residue = await page.evaluate(() => {
@@ -314,17 +319,26 @@ try {
       })
     return out
   })
-  check('logout calls nothing on the backend', calls.length === 0)
+  check('logout neither refreshes nor reads the user', calls.length === 0)
   check(
-    'logout leaves stale keys in cookies and localStorage',
-    Object.keys(residue.cookies).length > 0 &&
-      Object.keys(residue.local).length > 0,
-    `${Object.keys(residue.cookies).length} cookies, ${Object.keys(residue.local).length} localStorage keys`
+    'logout asks the backend to revoke both tokens',
+    revocations.length === 2,
+    `${revocations.length} revocation request(s)`
+  )
+  const tokenKeys = [
+    `auth._token.${STRATEGY}`,
+    `auth._token_expiration.${STRATEGY}`,
+    `auth._refresh_token.${STRATEGY}`,
+    `auth._refresh_token_expiration.${STRATEGY}`,
+    `auth.${STRATEGY}.pkce_state`,
+  ]
+  const left = tokenKeys.filter(
+    (key) => key in residue.cookies || key in residue.local
   )
   check(
-    'the stale keys are named for the strategy',
-    Object.keys(residue.cookies).includes(`auth._token.${STRATEGY}`),
-    Object.keys(residue.cookies).join(', ')
+    'logout removes the token keys from cookies and localStorage',
+    left.length === 0,
+    left.join(', ') || 'none left'
   )
 
   // Playwright's own client, not `fetch`: the pipeline builds the module on
@@ -333,7 +347,7 @@ try {
     headers: { Authorization: carried.token },
   })
   check(
-    'characterises: the access token still works after logout (until a revocation route ends it)',
+    'characterises: without simple_oauth_revoke on the backend, the access token outlives logout',
     userinfo.status() === 200,
     `HTTP ${userinfo.status()} from /oauth/userinfo`
   )
@@ -348,7 +362,7 @@ try {
     })
     const body = await renewed.json().catch(() => ({}))
     check(
-      'characterises: the refresh token still mints access tokens after logout',
+      'characterises: without simple_oauth_revoke, the refresh token still mints access tokens',
       renewed.status() === 200 && !!body.access_token,
       `HTTP ${renewed.status()}`
     )
