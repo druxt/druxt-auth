@@ -315,6 +315,19 @@ export default {
 </script>
 ```
 
+### Search engines
+
+The sign in page and the `/callback` page, where Drupal sends the visitor back
+after authorising, are not content. Both carry
+`<meta name="robots" content="noindex">`, and the callback page has the title
+"Signing in" and the text "Loading...". `callbackTitle` and `callbackText`
+change those two, for a site in another language, and `noindex: false` leaves
+the robots directive off both pages.
+
+The directive is keyed `hid: 'robots'`, so a component inside either page
+that sets its own robots entry under that key replaces it. A site's own page
+at either path replaces the module's page, head included.
+
 ## Saving a user revokes their tokens
 
 Drupal revokes a user's access tokens whenever that user is saved, so an
@@ -335,4 +348,7 @@ Upstream this is [drupal.org issue 2946882](https://www.drupal.org/i/2946882).
 | `passwordClientId` | `string`           | No       | `clientId`    | The Consumer the password grant authenticates as, when it differs from the browser flow's.                                                                                                                               |
 | `clientSecret`     | `string`           | No       | `undefined`   | The Drupal Consumer API secret. The password grant sends it, and a public Consumer needs none.                                                                                                                           |
 | `login`            | `string`/`boolean` | No       | `/user/login` | Where the sign in page goes. `false` leaves it out. A page the site already has always wins.                                                                                                                             |
+| `callbackTitle`    | `string`           | No       | `Signing in`  | The title of the `/callback` page.                                                                                                                                                                                       |
+| `callbackText`     | `string`           | No       | `Loading...`  | What the `/callback` page shows while the sign in completes.                                                                                                                                                             |
+| `noindex`          | `boolean`          | No       | `true`        | Asks search engines not to index the sign in and `/callback` pages. `false` leaves the robots directive off.                                                                                                             |
 | `scope`            | `array`            | No       | `undefined`   | The OAuth scopes to request. When unset, no `scope` parameter is sent and Simple OAuth 6 falls back to the consumer's own **Authorization code scopes** - so either set this option or configure scopes on the consumer. |

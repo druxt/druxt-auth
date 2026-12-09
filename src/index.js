@@ -67,6 +67,17 @@ const NuxtModule = function (moduleOptions = {}) {
         ? loginOption
         : '/user/login'
 
+  // What the pages this module adds put in the document head. Neither page is
+  // worth a search result, so both ask not to be indexed unless a site turns
+  // that off. The callback page also names itself, since it has no content
+  // a site's title template could use.
+  const noindex = (options.auth || {}).noindex !== false
+  const callbackPage = {
+    noindex,
+    title: (options.auth || {}).callbackTitle || 'Signing in',
+    text: (options.auth || {}).callbackText || 'Loading...',
+  }
+
   // Check if client ID is provided.
   if (!options.auth.clientId) {
     throw new Error('DruxtAuth requires a clientId to be provided.')
@@ -305,7 +316,7 @@ const NuxtModule = function (moduleOptions = {}) {
       this.addTemplate({
         src: resolve(__dirname, '../templates/callback.js'),
         fileName: 'components/druxt-auth-callback.js',
-        options,
+        options: { ...options, page: callbackPage },
       })
 
       routes.push({
@@ -346,7 +357,7 @@ const NuxtModule = function (moduleOptions = {}) {
       this.addTemplate({
         src: resolve(__dirname, '../templates/login.js'),
         fileName: 'components/druxt-auth-login.js',
-        options,
+        options: { ...options, page: { noindex } },
       })
 
       // Unshift, never push. druxt-router appends `*` and a `/{langcode}*`
