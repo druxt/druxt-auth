@@ -294,9 +294,9 @@ const NuxtModule = function (moduleOptions = {}) {
     options,
   })
 
-  // Clear Druxt's store when the visitor signs in or out, so content loaded
-  // under one session isn't shown under the other. A site that manages its
-  // own cache sets `clearCache: false`.
+  // Clear Druxt's store when the visitor signs in or out. Content loaded
+  // under one session is then not read from the store under the other. A
+  // site that manages its own cache sets `clearCache: false`.
   if (options.auth.clearCache !== false) {
     this.addPlugin({
       src: resolve(__dirname, '../templates/clear-cache.js'),
