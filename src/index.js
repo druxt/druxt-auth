@@ -78,6 +78,17 @@ const NuxtModule = function (moduleOptions = {}) {
     option === false ? false : typeof option === 'string' ? option : fallback
   const loginPath = pagePath((options.auth || {}).login, '/user/login')
   const logoutPath = pagePath((options.auth || {}).logout, '/user/logout')
+  // One page cannot be both, and auth-next would send a visitor who needs to
+  // sign in to the page that signs them out. Compared the way vue-router
+  // matches: ignoring case and a terminal slash.
+  const samePath = (a, b) =>
+    a.replace(/(.)\/$/, '$1').toLowerCase() ===
+    b.replace(/(.)\/$/, '$1').toLowerCase()
+  if (loginPath && logoutPath && samePath(loginPath, logoutPath)) {
+    throw new Error(
+      `The login and logout pages cannot share a path: both are ${logoutPath}.`
+    )
+  }
 
   // Check if client ID is provided.
   if (!options.auth.clientId) {
@@ -453,6 +464,9 @@ const NuxtModule = function (moduleOptions = {}) {
       // escape it rather than let a dot or a bracket into the pattern.
       const tail = path
         .replace(/^\//, '')
+        // Configured with a terminal slash, the path still matches a site
+        // route written without one, which the pattern below allows for.
+        .replace(/\/$/, '')
         .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       // vue-router ignores case and accepts a terminal slash, so a site
       // route written either way already owns the path.
@@ -460,7 +474,18 @@ const NuxtModule = function (moduleOptions = {}) {
         `^(/:[A-Za-z0-9_]+\\??)?/${tail}/?$`,
         (this.options.router || {}).caseSensitive ? '' : 'i'
       )
-      if (routes.find((o) => claimed.test(o.path))) {
+      // A page beside a directory of the same name nests its children:
+      // `pages/user.vue` and `pages/user/logout.vue` give `/user` a child
+      // `logout`. Each child is checked by the full path it answers on.
+      const fullPaths = (list, parent = '') =>
+        list.flatMap((o) => {
+          const full =
+            !parent || o.path.startsWith('/')
+              ? o.path
+              : `${parent.replace(/\/$/, '')}/${o.path}`
+          return [full, ...fullPaths(o.children || [], full)]
+        })
+      if (fullPaths(routes).some((full) => claimed.test(full))) {
         return
       }
 

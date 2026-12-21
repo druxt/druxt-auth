@@ -268,8 +268,10 @@ while signed in stays in the DruxtStore. Drupal's `?token=` on the link is not
 needed: the strategy ends the Drupal session with the token it kept at sign
 in.
 
-Add your own `pages/user/logout.vue` and the module leaves the route alone.
-The `logout` option moves the page, or turns it off with `false`.
+Add your own `pages/user/logout.vue` and the module leaves the route alone,
+including when `pages/user.vue` nests it as a child route. The `logout` option
+moves the page, or turns it off with `false`. It can't share the `login`
+path, and the module stops with an error if it does.
 
 `$auth.logout()` ends the Drupal session when the scheme opened one, signs
 out of **nuxt/auth**, then revokes the access and refresh tokens and removes
