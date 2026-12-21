@@ -211,23 +211,28 @@ export const withDrupalSession = (Base) =>
      *
      * @param {object} [options] - How the call came about.
      * @param {boolean} [options.explicit] - A sign-out the visitor asked for,
-     *   which tries the fallback with no token stored. A reset doesn't.
+     *   which tries the fallback, even with no token stored. A reset doesn't.
      * @returns {boolean} Whether the session is now ended.
      */
     async endSession ({ explicit = false } = {}) {
       const token = this.$auth.$storage.getUniversal(this.logoutTokenKey)
-      // A reset with no token of its own leaves the browser's session alone:
-      // one runs at the start of every sign-in. A sign-out asked for by the
-      // visitor goes on to the fallback, which may be configured to end it.
-      if (!token && !explicit) return false
       if (token && (await this.drupalLogout())) return true
+      // A reset, which runs at every sign-in and when a refresh fails, stops
+      // at Drupal's own logout. Its token, stale or absent, says nothing about
+      // the session the browser holds now, which the visitor may have opened
+      // another way. A sign-out they asked for goes on to the fallback.
+      if (!explicit) return false
 
       // A sign-in that finished meanwhile stored its own token, and the
-      // session in the browser is now that one: not this call's to end.
-      const now = this.$auth.$storage.getUniversal(this.logoutTokenKey)
-      if (now && now !== token) return false
+      // session in the browser is now that one: not this call's to end. The
+      // fallback checks again after each request it waits on.
+      const ours = () => {
+        const now = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+        return !now || now === token
+      }
+      if (!ours()) return false
 
-      if (!(await this.endForeignSession())) return false
+      if (!(await this.endForeignSession(ours))) return false
       // Kept after a failure that may have left the session alive, the token
       // would outlive the session it named and authorise ending the next one.
       if (token) this.discardLogoutToken(token)
@@ -260,7 +265,9 @@ export const withDrupalSession = (Base) =>
           url: this.endpointOf('loginStatus'),
           withCredentials: true,
         })
-        return Number(data) !== 0
+        // Only Drupal's answer of 0 says so. Number() would read an empty
+        // body as 0 too.
+        return String(data).trim() !== '0'
       } catch (error) {
         return true
       }
@@ -272,9 +279,12 @@ export const withDrupalSession = (Base) =>
      * Core cannot, so both ways are unset by default: `logoutToken`, for
      * drupal/logout_token, or `sessionLogout`, for a route of the site's own.
      *
+     * @param {Function} [ours] - Whether the session in the browser is still
+     *   the one to end, asked again before the request that ends it. A
+     *   sign-in that finished meanwhile opened a newer one.
      * @returns {boolean} Whether the session is now ended.
      */
-    async endForeignSession () {
+    async endForeignSession (ours = () => true) {
       const { logoutToken, sessionLogout, sessionLogoutMethod, csrfToken } =
         this.options.endpoints
 
@@ -287,7 +297,7 @@ export const withDrupalSession = (Base) =>
             withCredentials: true,
           })
           const token = String(data || '').trim()
-          if (!token) return false
+          if (!token || !ours()) return false
           // The request a session this scheme opened is ended with.
           await this.$auth.request({
             method: 'post',
@@ -319,6 +329,7 @@ export const withDrupalSession = (Base) =>
           })
           headers['X-CSRF-Token'] = String(data).trim()
         }
+        if (!ours()) return false
 
         await this.$auth.request({
           method: sessionLogoutMethod || 'post',

@@ -45,7 +45,55 @@ beforeEach(() => {
   axios.post.mockResolvedValue({ data: '' })
 })
 
+// The module's server routes and its password strategy, for a site's own
+// password strategy options.
+const mounted = (passwordStrategy) => {
+  const nuxt = {
+    addModule: jest.fn(),
+    addTemplate: jest.fn(),
+    addPlugin: jest.fn(),
+    extendRoutes: jest.fn(),
+    nuxt: { hook: jest.fn() },
+    options: {
+      druxt: { baseUrl: 'http://drupal' },
+      auth: { strategies: { 'drupal-password': passwordStrategy } },
+      serverMiddleware: [],
+    },
+  }
+  DruxtAuthModule.call(nuxt, { clientId: 'public' })
+  return {
+    paths: nuxt.options.serverMiddleware.map((entry) => entry.path),
+    strategy: nuxt.options.auth.strategies['drupal-password'],
+    handler: (
+      nuxt.options.serverMiddleware.find(
+        (entry) => entry.path === '/_auth/drupal-password/revoke'
+      ) || {}
+    ).handler,
+  }
+}
+
 describe('The password grant revoke route', () => {
+  test('is not mounted when the site turns revocation off', () => {
+    const { paths } = mounted({ endpoints: { revoke: false } })
+    expect(paths).not.toContain('/_auth/drupal-password/revoke')
+  })
+
+  test('revokes at the issuer the token endpoint names', async () => {
+    const { handler } = mounted({
+      endpoints: { token: 'http://issuer/auth/oauth/token' },
+    })
+    await call(handler, { token: 'abc' })
+    expect(axios.post.mock.calls[0][0]).toBe('http://issuer/auth/oauth/revoke')
+  })
+
+  test('is not mounted when the token endpoint names no revoke route', () => {
+    const { paths, strategy } = mounted({
+      endpoints: { token: 'http://issuer/token' },
+    })
+    expect(paths).not.toContain('/_auth/drupal-password/revoke')
+    expect(strategy.endpoints.revoke).toBe(false)
+  })
+
   test('sits after the token route, which stays first', () => {
     const nuxt = {
       addModule: jest.fn(),

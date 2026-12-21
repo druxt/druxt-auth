@@ -269,23 +269,32 @@ Revoking needs a revocation endpoint on Drupal. Simple OAuth has none;
 [Simple OAuth Revoke](https://www.drupal.org/project/simple_oauth_revoke)
 adds `POST /oauth/revoke`. Without it the request fails quietly and the
 tokens stay valid until they expire, which is how a sign-out behaved before.
-Set `endpoints.revoke: false` on a strategy to send nothing.
+Set `endpoints.revoke: false` on a strategy to send nothing. On
+`drupal-password` that also leaves its server route out.
 
 | Strategy                    | Revokes through                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `drupal-password`           | `/_auth/drupal-password/revoke`, a server route that adds the consumer's secret as the token route does |
 | `drupal-authorization_code` | `/oauth/revoke` on the site's origin with the API proxy on, otherwise on Drupal's                       |
 
+The `drupal-password` route posts to the `/oauth/revoke` beside the
+strategy's `endpoints.token`, so tokens go back to the server that issued
+them. A token endpoint that doesn't end in `/oauth/token` has no such route, and
+revoking is then off.
+
 A failed revocation never stops the sign-out, and a revocation that gets no
 answer within five seconds is given up.
 
 When Drupal's logout fails without an answer, such as on a network error, the
 logout token stays stored, so a later sign-out can still end that session.
+If `logoutToken` or `sessionLogout`, below, ends it instead, the token is
+discarded.
 When Drupal refuses it with a 403, the token is stale and is discarded. The
 module then asks `/user/login_status` whether the session is still open, and
 ends one that is through `logoutToken` or `sessionLogout`, if either is set.
-A sign-out tries those even when no token is stored at all, so it can end a
-session the module didn't open. A reset at the start of a sign-in doesn't.
+Only a sign-out the visitor asks for uses those, even with no token stored,
+so it can end a session the module didn't open. A reset, which runs at the
+start of a sign-in and when a refresh fails, stops at Drupal's logout.
 
 Emptying the DruxtStore of content fetched while signed in is left to the
 site: reload the page once `logout()` resolves.

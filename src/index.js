@@ -7,6 +7,7 @@ import { proxyEntries } from './proxy'
 
 // How long the server waits on Drupal's revocation, in milliseconds.
 const REVOKE_TIMEOUT = 5000
+const PASSWORD_REVOKE_ROUTE = '/_auth/drupal-password/revoke'
 
 const isPlainObject = (value) =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -178,7 +179,7 @@ const NuxtModule = function (moduleOptions = {}) {
           logout: false,
           // Through this module's server route, which adds the consumer's
           // secret the way the token route does.
-          revoke: '/_auth/drupal-password/revoke',
+          revoke: PASSWORD_REVOKE_ROUTE,
           refresh: {
             baseURL: '',
             url: '/_auth/drupal-password/token',
@@ -200,65 +201,84 @@ const NuxtModule = function (moduleOptions = {}) {
     siteStrategies
   )
 
-  // Revoke a password-grant token at sign-out. Registered before the token
-  // route, whose own unshift then keeps it first. The request carries the
-  // consumer's secret, so only the token and its type come from the caller.
-  this.options.serverMiddleware.unshift({
-    path: '/_auth/drupal-password/revoke',
-    handler: async (req, res, next) => {
-      if (req.method !== 'POST') {
-        return next()
-      }
+  // Revoke a password-grant token where it was issued: Simple OAuth's revoke
+  // route beside the token endpoint, which a site can point at another
+  // issuer. A token endpoint with no such sibling has no revoke route to name,
+  // and the secret is not sent to a guess.
+  const passwordEndpoints =
+    this.options.auth.strategies['drupal-password'].endpoints
+  const issuerToken = passwordEndpoints.token
+  const revokeUrl =
+    typeof issuerToken === 'string' && /\/oauth\/token$/.test(issuerToken)
+      ? issuerToken.replace(/\/oauth\/token$/, '/oauth/revoke')
+      : null
+  if (passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE && !revokeUrl) {
+    passwordEndpoints.revoke = false
+  }
 
-      await bodyParser.urlencoded({ extended: false })(
-        req,
-        res,
-        async (err) => {
-          // The parser's own status, such as 413 for a body over its limit.
-          if (err) {
-            res.statusCode = err.status || err.statusCode || 400
-            return res.end()
-          }
-          const { token, token_type_hint: hint } = req.body || {}
-          if (!token) {
-            res.statusCode = 400
-            return res.end()
-          }
-
-          const secret =
-            (options.auth || {}).clientSecret ||
-            process.env.DRUXT_AUTH_CLIENT_SECRET
-          const postData = new URLSearchParams({
-            token: String(token),
-            ...(hint ? { token_type_hint: String(hint) } : {}),
-            client_id:
-              (options.auth || {}).passwordClientId ||
-              (options.auth || {}).clientId ||
-              process.env.DRUXT_AUTH_CLIENT_ID,
-            ...(secret ? { client_secret: secret } : {}),
-          }).toString()
-
-          try {
-            await axios.post(baseUrl + '/oauth/revoke', postData, {
-              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-              // A 307 or 308 would resend the body, secret and token included,
-              // wherever it pointed. RFC 7009's endpoint has no reason to
-              // redirect, so none is followed.
-              maxRedirects: 0,
-              // Sign-out waits on this route. A stalled Drupal must not hold it.
-              timeout: REVOKE_TIMEOUT,
-            })
-            res.statusCode = 200
-          } catch (err) {
-            // The status alone: an error object carries the request, secret
-            // included, and must not reach a log.
-            res.statusCode = (err.response || {}).status || 502
-          }
-          res.end()
+  // Registered before the token route, whose own unshift then keeps it first.
+  // The request carries the consumer's secret, so only the token and its type
+  // come from the caller. Not mounted when nothing uses it.
+  if (passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE) {
+    this.options.serverMiddleware.unshift({
+      path: PASSWORD_REVOKE_ROUTE,
+      handler: async (req, res, next) => {
+        if (req.method !== 'POST') {
+          return next()
         }
-      )
-    },
-  })
+
+        await bodyParser.urlencoded({ extended: false })(
+          req,
+          res,
+          async (err) => {
+            // The parser's own status, such as 413 for a body over its limit.
+            if (err) {
+              res.statusCode = err.status || err.statusCode || 400
+              return res.end()
+            }
+            const { token, token_type_hint: hint } = req.body || {}
+            if (!token) {
+              res.statusCode = 400
+              return res.end()
+            }
+
+            const secret =
+              (options.auth || {}).clientSecret ||
+              process.env.DRUXT_AUTH_CLIENT_SECRET
+            const postData = new URLSearchParams({
+              token: String(token),
+              ...(hint ? { token_type_hint: String(hint) } : {}),
+              client_id:
+                (options.auth || {}).passwordClientId ||
+                (options.auth || {}).clientId ||
+                process.env.DRUXT_AUTH_CLIENT_ID,
+              ...(secret ? { client_secret: secret } : {}),
+            }).toString()
+
+            try {
+              await axios.post(revokeUrl, postData, {
+                headers: {
+                  'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                // A 307 or 308 would resend the body, secret and token included,
+                // wherever it pointed. RFC 7009's endpoint has no reason to
+                // redirect, so none is followed.
+                maxRedirects: 0,
+                // Sign-out waits on this route. A stalled Drupal must not hold it.
+                timeout: REVOKE_TIMEOUT,
+              })
+              res.statusCode = 200
+            } catch (err) {
+              // The status alone: an error object carries the request, secret
+              // included, and must not reach a log.
+              res.statusCode = (err.response || {}).status || 502
+            }
+            res.end()
+          }
+        )
+      },
+    })
+  }
 
   // Add password grant server middleware.
   this.options.serverMiddleware.unshift({

@@ -566,6 +566,28 @@ describe('DrupalScheme', () => {
     expect(storage['drupal-authorization_code.logout_token']).toBe('logout-new')
   })
 
+  test('a reset leaves the fallback to a sign-out the visitor asks for', async () => {
+    // A reset runs at every sign-in and when a refresh fails. Its stale token
+    // proves nothing about the session the browser holds now, which the
+    // visitor may have opened another way.
+    storage['drupal-authorization_code.logout_token'] = 'logout-stale'
+    $auth.request
+      .mockRejectedValueOnce(httpError(403, 'Access denied'))
+      .mockResolvedValueOnce({ data: 1 })
+    expect(
+      await scheme({
+        endpoints: {
+          logoutToken: '/session/logout/token',
+          sessionLogout: '/site/end-session',
+        },
+      }).endSession()
+    ).toBe(false)
+    expect($auth.request.mock.calls.map((c) => c[0].url)).toEqual([
+      '/user/logout?_format=json',
+      '/user/login_status?_format=json',
+    ])
+  })
+
   test('a fallback that ends the session discards the token that started it', async () => {
     // Kept after a failure that may have left the session alive, the token
     // would otherwise outlive the session and authorise ending the next one.
@@ -577,7 +599,7 @@ describe('DrupalScheme', () => {
     expect(
       await scheme({
         endpoints: { logoutToken: '/session/logout/token' },
-      }).endSession()
+      }).endSession({ explicit: true })
     ).toBe(true)
     expect(storage['drupal-authorization_code.logout_token']).toBeUndefined()
   })
@@ -595,6 +617,60 @@ describe('DrupalScheme', () => {
     expect($auth.request.mock.calls[2][0]).toMatchObject({
       url: '/user/login_status?_format=json',
     })
+  })
+
+  test('an empty login status counts as still signed in', async () => {
+    // Only Drupal's answer of 0 says nobody is signed in. An empty body is
+    // not that answer, though Number() would read it as 0.
+    storage['drupal-authorization_code.logout_token'] = 'logout-123'
+    $auth.request
+      .mockRejectedValueOnce(httpError(403, 'Access denied'))
+      .mockResolvedValueOnce({ data: '' })
+    expect(await scheme().drupalLogout()).toBe(false)
+  })
+
+  test('a login status of 0 as text counts as signed out', async () => {
+    storage['drupal-authorization_code.logout_token'] = 'logout-123'
+    $auth.request
+      .mockRejectedValueOnce(httpError(403, 'Access denied'))
+      .mockResolvedValueOnce({ data: '0\n' })
+    expect(await scheme().drupalLogout()).toBe(true)
+  })
+
+  test('the logoutToken fallback leaves alone a session a sign-in opened while it fetched the token', async () => {
+    $auth.request.mockImplementationOnce(async () => {
+      storage['drupal-authorization_code.logout_token'] = 'logout-new'
+      return { data: 'logout-new-session' }
+    })
+    expect(
+      await scheme({
+        endpoints: { logoutToken: '/session/logout/token' },
+      }).endSession({ explicit: true })
+    ).toBe(false)
+    expect($auth.request.mock.calls.map((c) => c[0].url)).toEqual([
+      '/session/logout/token',
+    ])
+    expect(storage['drupal-authorization_code.logout_token']).toBe('logout-new')
+  })
+
+  test('the sessionLogout fallback leaves alone a session a sign-in opened while it fetched the CSRF token', async () => {
+    storage['drupal-authorization_code.logout_token'] = 'logout-old'
+    $auth.request
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async () => {
+        storage['drupal-authorization_code.logout_token'] = 'logout-new'
+        return { data: 'csrf-abc' }
+      })
+    expect(
+      await scheme({
+        endpoints: { sessionLogout: '/site/end-session' },
+      }).endSession({ explicit: true })
+    ).toBe(false)
+    expect($auth.request.mock.calls.map((c) => c[0].url)).toEqual([
+      '/user/logout?_format=json',
+      '/session/token',
+    ])
+    expect(storage['drupal-authorization_code.logout_token']).toBe('logout-new')
   })
 
   test('logout without a Drupal session is oauth2 logout', async () => {
