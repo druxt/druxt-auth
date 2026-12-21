@@ -9,7 +9,7 @@ jest.mock('axios', () => ({ post: jest.fn() }))
 // put on the request.
 jest.mock('body-parser', () => ({
   json: () => (req, res, next) => next(),
-  urlencoded: () => (req, res, next) => next(),
+  urlencoded: () => (req, res, next) => next(req.parseError),
 }))
 
 const route = (moduleOptions = {}) => {
@@ -30,10 +30,10 @@ const route = (moduleOptions = {}) => {
   ).handler
 }
 
-const call = async (handler, body, method = 'POST') => {
+const call = async (handler, body, method = 'POST', parseError) => {
   const res = { statusCode: 200, end: jest.fn() }
   const next = jest.fn()
-  await handler({ method, body }, res, next)
+  await handler({ method, body, parseError }, res, next)
   return { res, next }
 }
 
@@ -119,5 +119,25 @@ describe('The password grant revoke route', () => {
     const { res } = await call(route(), { token: 'abc' })
 
     expect(res.statusCode).toBe(502)
+  })
+
+  test("answers with the parser's status when the body cannot be read", async () => {
+    const tooLarge = Object.assign(new Error('too large'), { status: 413 })
+    const { res } = await call(route(), {}, 'POST', tooLarge)
+
+    expect(res.statusCode).toBe(413)
+    expect(axios.post).not.toHaveBeenCalled()
+  })
+
+  test('keeps the secret with Drupal: no redirect is followed', async () => {
+    await call(route({ clientSecret: 'shh' }), { token: 'abc' })
+
+    expect(axios.post.mock.calls[0][2]).toMatchObject({ maxRedirects: 0 })
+  })
+
+  test('gives up on a Drupal that never answers', async () => {
+    await call(route(), { token: 'abc' })
+
+    expect(axios.post.mock.calls[0][2].timeout).toBeGreaterThan(0)
   })
 })

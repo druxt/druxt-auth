@@ -276,9 +276,16 @@ Set `endpoints.revoke: false` on a strategy to send nothing.
 | `drupal-password`           | `/_auth/drupal-password/revoke`, a server route that adds the consumer's secret as the token route does |
 | `drupal-authorization_code` | `/oauth/revoke` on the site's origin with the API proxy on, otherwise on Drupal's                       |
 
-A failed revocation never stops the sign-out. The logout token stays stored
-while Drupal's own logout has not succeeded, so a later sign-out can still
-end that session.
+A failed revocation never stops the sign-out, and a revocation that gets no
+answer within five seconds is given up.
+
+When Drupal's logout fails without an answer, such as on a network error, the
+logout token stays stored, so a later sign-out can still end that session.
+When Drupal refuses it with a 403, the token is stale and is discarded. The
+module then asks `/user/login_status` whether the session is still open, and
+ends one that is through `logoutToken` or `sessionLogout`, if either is set.
+A sign-out tries those even when no token is stored at all, so it can end a
+session the module didn't open. A reset at the start of a sign-in doesn't.
 
 Emptying the DruxtStore of content fetched while signed in is left to the
 site: reload the page once `logout()` resolves.

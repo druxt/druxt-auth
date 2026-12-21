@@ -5,6 +5,9 @@ import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { proxyEntries } from './proxy'
 
+// How long the server waits on Drupal's revocation, in milliseconds.
+const REVOKE_TIMEOUT = 5000
+
 const isPlainObject = (value) =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
@@ -207,38 +210,53 @@ const NuxtModule = function (moduleOptions = {}) {
         return next()
       }
 
-      await bodyParser.urlencoded({ extended: false })(req, res, async () => {
-        const { token, token_type_hint: hint } = req.body || {}
-        if (!token) {
-          res.statusCode = 400
-          return res.end()
-        }
+      await bodyParser.urlencoded({ extended: false })(
+        req,
+        res,
+        async (err) => {
+          // The parser's own status, such as 413 for a body over its limit.
+          if (err) {
+            res.statusCode = err.status || err.statusCode || 400
+            return res.end()
+          }
+          const { token, token_type_hint: hint } = req.body || {}
+          if (!token) {
+            res.statusCode = 400
+            return res.end()
+          }
 
-        const secret =
-          (options.auth || {}).clientSecret ||
-          process.env.DRUXT_AUTH_CLIENT_SECRET
-        const postData = new URLSearchParams({
-          token: String(token),
-          ...(hint ? { token_type_hint: String(hint) } : {}),
-          client_id:
-            (options.auth || {}).passwordClientId ||
-            (options.auth || {}).clientId ||
-            process.env.DRUXT_AUTH_CLIENT_ID,
-          ...(secret ? { client_secret: secret } : {}),
-        }).toString()
+          const secret =
+            (options.auth || {}).clientSecret ||
+            process.env.DRUXT_AUTH_CLIENT_SECRET
+          const postData = new URLSearchParams({
+            token: String(token),
+            ...(hint ? { token_type_hint: String(hint) } : {}),
+            client_id:
+              (options.auth || {}).passwordClientId ||
+              (options.auth || {}).clientId ||
+              process.env.DRUXT_AUTH_CLIENT_ID,
+            ...(secret ? { client_secret: secret } : {}),
+          }).toString()
 
-        try {
-          await axios.post(baseUrl + '/oauth/revoke', postData, {
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          })
-          res.statusCode = 200
-        } catch (err) {
-          // The status alone: an error object carries the request, secret
-          // included, and must not reach a log.
-          res.statusCode = (err.response || {}).status || 502
+          try {
+            await axios.post(baseUrl + '/oauth/revoke', postData, {
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              // A 307 or 308 would resend the body, secret and token included,
+              // wherever it pointed. RFC 7009's endpoint has no reason to
+              // redirect, so none is followed.
+              maxRedirects: 0,
+              // Sign-out waits on this route. A stalled Drupal must not hold it.
+              timeout: REVOKE_TIMEOUT,
+            })
+            res.statusCode = 200
+          } catch (err) {
+            // The status alone: an error object carries the request, secret
+            // included, and must not reach a log.
+            res.statusCode = (err.response || {}).status || 502
+          }
+          res.end()
         }
-        res.end()
-      })
+      )
     },
   })
 

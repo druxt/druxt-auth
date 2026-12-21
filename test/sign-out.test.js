@@ -115,6 +115,44 @@ describe('Signing out', () => {
     expect(ctx.residue().cookies[`auth._token.${NAME}`]).toBeUndefined()
   })
 
+  test('clears storage before waiting on the revocations', async () => {
+    // A slow revocation must not hold the old keys in place, or delete the
+    // keys a sign-in made while it waited.
+    signIn()
+    let settle
+    ctx.$auth.request.mockImplementation(({ url }) =>
+      url === scheme.options.endpoints.revoke
+        ? new Promise((resolve) => (settle = resolve))
+        : Promise.resolve({ data: {} })
+    )
+
+    const out = scheme.logout()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(ctx.residue().cookies[`auth._token.${NAME}`]).toBeUndefined()
+
+    ctx.storage.setUniversal(`_token.${NAME}`, 'Bearer newer')
+    while (settle) {
+      const s = settle
+      settle = undefined
+      s({ data: {} })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await out
+    expect(ctx.storage.getUniversal(`_token.${NAME}`)).toBe('Bearer newer')
+  })
+
+  test('gives up on a revocation that never answers', async () => {
+    signIn()
+
+    await scheme.logout()
+
+    const revoke = ctx.$auth.request.mock.calls
+      .map(([config]) => config)
+      .filter((config) => config.url === scheme.options.endpoints.revoke)
+    expect(revoke).toHaveLength(2)
+    for (const config of revoke) expect(config.timeout).toBeGreaterThan(0)
+  })
+
   test('sends nothing to revoke when the endpoint is turned off', async () => {
     scheme = new DrupalScheme(ctx.$auth, {
       ...strategyOptions(NAME),

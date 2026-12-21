@@ -38,6 +38,9 @@ export const SESSION_ENDPOINTS = {
   csrfToken: '/session/token',
 }
 
+/** How long a revocation may take, in milliseconds, before sign-out moves on. */
+export const REVOKE_TIMEOUT = 5000
+
 export const withDrupalSession = (Base) =>
   class extends Base {
     /** The storage key for the token Drupal's JSON logout wants. */
@@ -162,9 +165,10 @@ export const withDrupalSession = (Base) =>
      * Ends the Drupal session this scheme opened.
      *
      * Drupal issues the logout token at login, so holding one is what makes a
-     * session ours to end. The token is only discarded once the session is
-     * known to be gone: a request that failed for any other reason may have
-     * left it alive, and the token is the only way back to it.
+     * session ours to end. The token is kept when the request fails without
+     * an answer: the session may be alive, and the token is the only way back
+     * to it. A 403 means the token is stale, so it goes, and the login status
+     * says whether the session ended anyway.
      *
      * @returns {boolean} Whether the session is now ended.
      */
@@ -205,12 +209,29 @@ export const withDrupalSession = (Base) =>
      * no longer matches: a session still open after the logout is refused is
      * ended the way a session the scheme did not open is.
      *
+     * @param {object} [options] - How the call came about.
+     * @param {boolean} [options.explicit] - A sign-out the visitor asked for,
+     *   which tries the fallback with no token stored. A reset doesn't.
      * @returns {boolean} Whether the session is now ended.
      */
-    async endSession () {
-      const held = !!this.$auth.$storage.getUniversal(this.logoutTokenKey)
-      if (await this.drupalLogout()) return true
-      return held ? this.endForeignSession() : false
+    async endSession ({ explicit = false } = {}) {
+      const token = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      // A reset with no token of its own leaves the browser's session alone:
+      // one runs at the start of every sign-in. A sign-out asked for by the
+      // visitor goes on to the fallback, which may be configured to end it.
+      if (!token && !explicit) return false
+      if (token && (await this.drupalLogout())) return true
+
+      // A sign-in that finished meanwhile stored its own token, and the
+      // session in the browser is now that one: not this call's to end.
+      const now = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      if (now && now !== token) return false
+
+      if (!(await this.endForeignSession())) return false
+      // Kept after a failure that may have left the session alive, the token
+      // would outlive the session it named and authorise ending the next one.
+      if (token) this.discardLogoutToken(token)
+      return true
     }
 
     /**
@@ -277,7 +298,10 @@ export const withDrupalSession = (Base) =>
           })
           return true
         } catch (error) {
-          return false
+          // A 403 here means what it means to drupalLogout: the session may
+          // have ended already. The login status says which.
+          if (((error || {}).response || {}).status !== 403) return false
+          return !(await this.drupalSignedIn())
         }
       }
 
@@ -323,8 +347,12 @@ export const withDrupalSession = (Base) =>
     async signOutWith (logout) {
       const tokens = this.tokensToRevoke()
       const result = await logout()
-      await this.revokeTokens(tokens)
+      // Cleared before the revocations, not after. The visitor is signed out
+      // locally already, so a sign-in can start while they run, and clearing
+      // late would delete its keys. A logout endpoint that navigates away
+      // could also unload the page before a late clear ran.
       this.clearStorage()
+      await this.revokeTokens(tokens)
       return result
     }
 
@@ -361,6 +389,9 @@ export const withDrupalSession = (Base) =>
             baseURL: '',
             url,
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            // Sign-out waits on this, and a backend that stalls must not
+            // hold it open.
+            timeout: REVOKE_TIMEOUT,
             data: new URLSearchParams({
               token,
               token_type_hint: hint,
