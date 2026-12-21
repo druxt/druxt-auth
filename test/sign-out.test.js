@@ -194,4 +194,87 @@ describe('Signing out', () => {
       '/_auth/drupal-password/revoke'
     )
   })
+
+  test('leaves alone a sign-in that finished while it waited', async () => {
+    // A sign-in, in this tab or another, completed during the fallback. The
+    // keys and the Drupal session are that sign-in's now, and a reset would
+    // clear its tokens and end its session with its own logout token.
+    const options = strategyOptions(NAME)
+    scheme = new DrupalScheme(ctx.$auth, {
+      ...options,
+      endpoints: { ...options.endpoints, logoutToken: '/session/logout/token' },
+    })
+    ctx.$auth.reset.mockImplementation(() => scheme.reset())
+    signIn()
+    const access = scheme.token.get().replace(/^Bearer /, '')
+    ctx.storage.setUniversal(`${NAME}.logout_token`, 'logout-old')
+    ctx.$auth.request.mockImplementation(async ({ url, params }) => {
+      if (
+        url === '/user/logout?_format=json' &&
+        params.token === 'logout-old'
+      ) {
+        throw Object.assign(new Error('refused'), { response: { status: 403 } })
+      }
+      if (url === '/user/login_status?_format=json') return { data: 1 }
+      if (url === '/session/logout/token') {
+        ctx.storage.setUniversal(`${NAME}.logout_token`, 'logout-new')
+        ctx.storage.setUniversal(`_token.${NAME}`, 'Bearer newer')
+        return { data: 'logout-session' }
+      }
+      return { data: {} }
+    })
+
+    await scheme.logout()
+
+    expect(ctx.$auth.reset).not.toHaveBeenCalled()
+    expect(ctx.storage.getUniversal(`_token.${NAME}`)).toBe('Bearer newer')
+    expect(ctx.storage.getUniversal(`${NAME}.logout_token`)).toBe('logout-new')
+    expect(
+      ctx.$auth.request.mock.calls
+        .filter(([c]) => c.url === '/user/logout?_format=json')
+        .map(([c]) => c.params.token)
+    ).toEqual(['logout-old'])
+    // Its own tokens are still spent.
+    expect(revocations().map(({ token }) => token)).toContain(access)
+  })
+
+  test('gives up on a login status or fallback request that never answers', async () => {
+    const options = strategyOptions(NAME)
+    scheme = new DrupalScheme(ctx.$auth, {
+      ...options,
+      endpoints: { ...options.endpoints, logoutToken: '/session/logout/token' },
+    })
+    ctx.$auth.reset.mockImplementation(() => scheme.reset())
+    signIn()
+    ctx.storage.setUniversal(`${NAME}.logout_token`, 'logout-old')
+    ctx.$auth.request.mockImplementation(async ({ url, params }) => {
+      if (
+        url === '/user/logout?_format=json' &&
+        params.token === 'logout-old'
+      ) {
+        throw Object.assign(new Error('refused'), { response: { status: 403 } })
+      }
+      if (url === '/user/login_status?_format=json') return { data: 1 }
+      if (url === '/session/logout/token') return { data: 'logout-session' }
+      return { data: {} }
+    })
+
+    await scheme.logout()
+
+    const waited = ctx.$auth.request.mock.calls
+      .map(([config]) => config)
+      .filter(
+        (config) =>
+          config.url === '/user/login_status?_format=json' ||
+          config.url === '/session/logout/token' ||
+          (config.url === '/user/logout?_format=json' &&
+            config.params.token === 'logout-session')
+      )
+    expect(waited.map(({ url }) => url)).toEqual([
+      '/user/login_status?_format=json',
+      '/session/logout/token',
+      '/user/logout?_format=json',
+    ])
+    for (const config of waited) expect(config.timeout).toBeGreaterThan(0)
+  })
 })

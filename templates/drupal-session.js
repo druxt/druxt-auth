@@ -41,6 +41,12 @@ export const SESSION_ENDPOINTS = {
 /** How long a revocation may take, in milliseconds, before sign-out moves on. */
 export const REVOKE_TIMEOUT = 5000
 
+/**
+ * How long a login status or fallback request may take, in milliseconds.
+ * Sign-out waits on them, and a backend that stalls must not hold it open.
+ */
+export const SESSION_TIMEOUT = 5000
+
 export const withDrupalSession = (Base) =>
   class extends Base {
     /** The storage key for the token Drupal's JSON logout wants. */
@@ -226,10 +232,7 @@ export const withDrupalSession = (Base) =>
       // A sign-in that finished meanwhile stored its own token, and the
       // session in the browser is now that one: not this call's to end. The
       // fallback checks again after each request it waits on.
-      const ours = () => {
-        const now = this.$auth.$storage.getUniversal(this.logoutTokenKey)
-        return !now || now === token
-      }
+      const ours = () => !this.supersedes(token)
       if (!ours()) return false
 
       if (!(await this.endForeignSession(ours))) return false
@@ -237,6 +240,18 @@ export const withDrupalSession = (Base) =>
       // would outlive the session it named and authorise ending the next one.
       if (token) this.discardLogoutToken(token)
       return true
+    }
+
+    /**
+     * Whether a sign-in has stored a logout token other than the one given,
+     * so the session in the browser is that sign-in's and not the caller's.
+     *
+     * @param {string} [token] - The token the caller started with, if any.
+     * @returns {boolean} True when a different token is stored now.
+     */
+    supersedes (token) {
+      const now = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      return !!now && now !== token
     }
 
     /**
@@ -264,6 +279,7 @@ export const withDrupalSession = (Base) =>
           baseURL: '',
           url: this.endpointOf('loginStatus'),
           withCredentials: true,
+          timeout: SESSION_TIMEOUT,
         })
         // Only Drupal's answer of 0 says so. Number() would read an empty
         // body as 0 too.
@@ -295,6 +311,7 @@ export const withDrupalSession = (Base) =>
             baseURL: '',
             url: logoutToken,
             withCredentials: true,
+            timeout: SESSION_TIMEOUT,
           })
           const token = String(data || '').trim()
           if (!token || !ours()) return false
@@ -305,6 +322,7 @@ export const withDrupalSession = (Base) =>
             url: this.endpointOf('drupalLogout'),
             params: { token },
             withCredentials: true,
+            timeout: SESSION_TIMEOUT,
           })
           return true
         } catch (error) {
@@ -326,6 +344,7 @@ export const withDrupalSession = (Base) =>
             baseURL: '',
             url: csrfToken,
             withCredentials: true,
+            timeout: SESSION_TIMEOUT,
           })
           headers['X-CSRF-Token'] = String(data).trim()
         }
@@ -337,6 +356,7 @@ export const withDrupalSession = (Base) =>
           url: sessionLogout,
           headers,
           withCredentials: true,
+          timeout: SESSION_TIMEOUT,
         })
         return true
       } catch (error) {
@@ -345,18 +365,32 @@ export const withDrupalSession = (Base) =>
     }
 
     /**
-     * Signs out the way `logout` does, then spends the tokens and removes
-     * the storage auth-next leaves behind.
+     * Ends the Drupal session, signs out the way `logout` does, then spends
+     * the tokens and removes the storage auth-next leaves behind.
      *
      * The tokens are read first, because the reset inside `logout` discards
-     * them. Revoking is best effort: a backend that is down, or has no
-     * revocation route, still signs the visitor out here.
+     * them. Signing out locally happens whether or not the session ended: a
+     * Drupal session this could not reach is not a reason to strand the
+     * visitor signed in here. Revoking is best effort too: a backend that is
+     * down, or has no revocation route, still signs the visitor out.
+     *
+     * A sign-in that finished while the session was being ended, in this tab
+     * or another, owns the keys and the session now. The reset would clear
+     * its tokens and end its session with its own logout token, so only this
+     * sign-out's tokens are spent.
      *
      * @param {Function} logout - The scheme's own sign-out, awaited.
-     * @returns {*} What `logout` returned.
+     * @returns {*} What `logout` returned, or nothing when a sign-in overtook
+     *   this sign-out.
      */
     async signOutWith (logout) {
       const tokens = this.tokensToRevoke()
+      const started = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      await this.endSession({ explicit: true })
+      if (this.supersedes(started)) {
+        await this.revokeTokens(tokens)
+        return
+      }
       const result = await logout()
       // Cleared before the revocations, not after. The visitor is signed out
       // locally already, so a sign-in can start while they run, and clearing

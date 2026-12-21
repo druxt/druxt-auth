@@ -188,4 +188,10 @@ describe('The password grant revoke route', () => {
 
     expect(axios.post.mock.calls[0][2].timeout).toBeGreaterThan(0)
   })
+
+  test('is not mounted when the site turns the password strategy off', () => {
+    const { paths, strategy } = mounted(false)
+    expect(strategy).toBe(false)
+    expect(paths).not.toContain('/_auth/drupal-password/revoke')
+  })
 })

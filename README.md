@@ -275,15 +275,16 @@ Set `endpoints.revoke: false` on a strategy to send nothing. On
 | Strategy                    | Revokes through                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `drupal-password`           | `/_auth/drupal-password/revoke`, a server route that adds the consumer's secret as the token route does |
-| `drupal-authorization_code` | `/oauth/revoke` on the site's origin with the API proxy on, otherwise on Drupal's                       |
+| `drupal-authorization_code` | The `/oauth/revoke` beside its `endpoints.token`                                                        |
 
-The `drupal-password` route posts to the `/oauth/revoke` beside the
-strategy's `endpoints.token`, so tokens go back to the server that issued
-them. A token endpoint that doesn't end in `/oauth/token` has no such route, and
-revoking is then off.
+Both revoke at the `/oauth/revoke` beside the strategy's `endpoints.token`, so
+tokens go back to the server that issued them. A token endpoint that doesn't
+end in `/oauth/token` has no such route, and revoking is then off unless the
+strategy names `endpoints.revoke` itself.
 
 A failed revocation never stops the sign-out, and a revocation that gets no
-answer within five seconds is given up.
+answer within five seconds is given up. So are the login status check and the
+requests that end a session through `logoutToken` or `sessionLogout`.
 
 When Drupal's logout fails without an answer, such as on a network error, the
 logout token stays stored, so a later sign-out can still end that session.
@@ -295,6 +296,9 @@ ends one that is through `logoutToken` or `sessionLogout`, if either is set.
 Only a sign-out the visitor asks for uses those, even with no token stored,
 so it can end a session the module didn't open. A reset, which runs at the
 start of a sign-in and when a refresh fails, stops at Drupal's logout.
+A sign-in that finishes while a sign-out is ending the session, in the same
+tab or another, keeps its session and its tokens: the sign-out spends only
+its own tokens and leaves the rest alone.
 
 Emptying the DruxtStore of content fetched while signed in is left to the
 site: reload the page once `logout()` resolves.

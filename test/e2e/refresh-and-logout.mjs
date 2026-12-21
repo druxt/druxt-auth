@@ -347,8 +347,8 @@ try {
     headers: { Authorization: carried.token },
   })
   check(
-    'characterises: without simple_oauth_revoke on the backend, the access token outlives logout',
-    userinfo.status() === 200,
+    'logout revokes the access token, which no longer reaches /oauth/userinfo',
+    userinfo.status() !== 200,
     `HTTP ${userinfo.status()} from /oauth/userinfo`
   )
 
@@ -362,8 +362,8 @@ try {
     })
     const body = await renewed.json().catch(() => ({}))
     check(
-      'characterises: without simple_oauth_revoke, the refresh token still mints access tokens',
-      renewed.status() === 200 && !!body.access_token,
+      'logout revokes the refresh token, which no longer mints access tokens',
+      !(renewed.status() === 200 && !!body.access_token),
       `HTTP ${renewed.status()}`
     )
   } else {

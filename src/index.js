@@ -38,6 +38,16 @@ const extendStrategies = (builtIn, site) => {
   return strategies
 }
 
+/**
+ * Simple OAuth's revoke route beside a token endpoint, or `false` for an
+ * endpoint with no such sibling: a token is revoked where it was issued, and
+ * not sent to a guess.
+ */
+const revokeBeside = (token) =>
+  typeof token === 'string' && /\/oauth\/token$/.test(token)
+    ? token.replace(/\/oauth\/token$/, '/oauth/revoke')
+    : false
+
 // eslint-disable-next-line no-unused-vars
 const NuxtModule = function (moduleOptions = {}) {
   const options = {
@@ -139,7 +149,8 @@ const NuxtModule = function (moduleOptions = {}) {
           // this request, and cannot reach Drupal's origin when it is private.
           token: (!proxy ? baseUrl : '') + '/oauth/token',
           userInfo: (!proxy ? baseUrl : '') + '/oauth/userinfo',
-          // Signing out revokes the tokens here. Simple OAuth has no such
+          // Signing out revokes the tokens here, and a site that moves the
+          // token endpoint moves this with it. Simple OAuth has no such
           // route; drupal/simple_oauth_revoke adds it. `false` turns it off.
           revoke: (!proxy ? baseUrl : '') + '/oauth/revoke',
         },
@@ -201,17 +212,23 @@ const NuxtModule = function (moduleOptions = {}) {
     siteStrategies
   )
 
-  // Revoke a password-grant token where it was issued: Simple OAuth's revoke
-  // route beside the token endpoint, which a site can point at another
-  // issuer. A token endpoint with no such sibling has no revoke route to name,
-  // and the secret is not sent to a guess.
-  const passwordEndpoints =
-    this.options.auth.strategies['drupal-password'].endpoints
-  const issuerToken = passwordEndpoints.token
-  const revokeUrl =
-    typeof issuerToken === 'string' && /\/oauth\/token$/.test(issuerToken)
-      ? issuerToken.replace(/\/oauth\/token$/, '/oauth/revoke')
-      : null
+  // Tokens are revoked where they were issued, beside the token endpoint a
+  // site can point at another issuer, unless the site names a revoke route.
+  // A strategy the site turned off has no endpoints to read.
+  const endpointsOf = (name) =>
+    (this.options.auth.strategies[name] || {}).endpoints || {}
+  const named = (name) =>
+    'revoke' in (((siteStrategies || {})[name] || {}).endpoints || {})
+
+  const browserEndpoints = endpointsOf('drupal-authorization_code')
+  if (browserEndpoints.token && !named('drupal-authorization_code')) {
+    browserEndpoints.revoke = revokeBeside(browserEndpoints.token)
+  }
+
+  // The password grant's goes through the route below, which adds the
+  // consumer's secret, so the secret is never sent to a guess either.
+  const passwordEndpoints = endpointsOf('drupal-password')
+  const revokeUrl = revokeBeside(passwordEndpoints.token)
   if (passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE && !revokeUrl) {
     passwordEndpoints.revoke = false
   }

@@ -336,4 +336,34 @@ describe('DrupalPasswordScheme', () => {
       withCredentials: true,
     })
   })
+
+  test('a sign-out that a newer sign-in overtook leaves that sign-in alone', async () => {
+    const reset = jest.spyOn(RefreshScheme.prototype, 'logout')
+    storage['drupal-password.logout_token'] = 'logout-old'
+    $auth.request.mockImplementation(async ({ url }) => {
+      if (url === '/user/logout?_format=json') {
+        throw httpError(403, 'Access denied')
+      }
+      if (url === '/user/login_status?_format=json') return { data: 1 }
+      if (url === '/session/logout/token') {
+        storage['drupal-password.logout_token'] = 'logout-new'
+        return { data: 'logout-session' }
+      }
+      return { data: {} }
+    })
+
+    await scheme({
+      session: true,
+      endpoints: {
+        drupalLogout: '/user/logout?_format=json',
+        loginStatus: '/user/login_status?_format=json',
+        logoutToken: '/session/logout/token',
+      },
+    }).logout()
+
+    expect(reset).not.toHaveBeenCalled()
+    expect(storage['drupal-password.logout_token']).toBe('logout-new')
+    expect($auth.$storage.removeCookie).not.toHaveBeenCalled()
+    reset.mockRestore()
+  })
 })
