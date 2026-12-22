@@ -57,12 +57,15 @@ export default class DrupalPasswordScheme extends withDrupalSession(
    * `openSession` ends a stale session this scheme left behind, awaited, so a
    * new sign-in never races that teardown. A grant refused after the session
    * opened ends it again. Either way a refused sign-in leaves nothing behind.
-   * One that succeeds leaves its mark, with or without a session.
+   * One whose grant stores tokens leaves its mark, with or without a
+   * session; a refresh meanwhile does not count. A grant refused after a
+   * sign-out stood aside for this sign-in finishes that sign-out.
    *
    * @param {object} endpoint - The request, with `data.username` and
    *   `data.password`, as `loginWith` passes it.
    */
   async login (endpoint = {}, options) {
+    this.granted = false
     return this.markingSignIn(async () => {
       if (!this.options.session) return super.login(endpoint, options)
 
@@ -75,7 +78,12 @@ export default class DrupalPasswordScheme extends withDrupalSession(
       // not that one.
       const opened = this.$auth.$storage.getUniversal(this.logoutTokenKey)
       try {
-        return await super.login(endpoint, { ...(options || {}), reset: false })
+        const response = await super.login(endpoint, {
+          ...(options || {}),
+          reset: false,
+        })
+        this.keepSignInFor(opened)
+        return response
       } catch (error) {
         // Left open, the session outlives a sign-in the frontend reports as
         // failed, and the next person at this browser reaches Drupal's pages
@@ -84,9 +92,20 @@ export default class DrupalPasswordScheme extends withDrupalSession(
         if (this.$auth.$storage.getUniversal(this.logoutTokenKey) === opened) {
           await this.drupalLogout()
         }
+        await this.finishSignOutFor(opened, () => super.logout())
         throw error
       }
-    })
+    }, () => this.granted)
+  }
+
+  /**
+   * Stores the tokens, and notes when a sign-in's grant stored them rather
+   * than a refresh, so only a sign-in is marked.
+   */
+  updateTokens (response, options = {}) {
+    const result = super.updateTokens(response, options)
+    if (!options.isRefreshing) this.granted = true
+    return result
   }
 
   /**

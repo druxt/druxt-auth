@@ -334,6 +334,33 @@ describe('Signing out', () => {
     expect(spent).not.toContain('newer-refresh')
   })
 
+  test('leaves alone a sign-in that lands while auth-next signs out', async () => {
+    // Another tab shares the keys. A sign-in there after the last check, but
+    // before the keys are cleared, owns them by then.
+    signIn()
+    ctx.storage.setUniversal(`${NAME}.sign_in`, 'sign-in-old')
+    const access = scheme.token.get().replace(/^Bearer /, '')
+    ctx.$auth.reset.mockImplementation(() => {
+      scheme.reset()
+      ctx.storage.setUniversal(`${NAME}.sign_in`, 'sign-in-new')
+      scheme.token.set('Bearer newer')
+      scheme.refreshToken.set('newer-refresh')
+    })
+
+    await scheme.logout()
+
+    expect(scheme.token.get()).toBe('Bearer newer')
+    expect(scheme.refreshToken.get()).toBe('newer-refresh')
+    expect(ctx.storage.getUniversal(`${NAME}.sign_in`)).toBe('sign-in-new')
+    // What the other tab reads: the stores, not this tab's state.
+    const { cookies, local } = ctx.residue()
+    expect(cookies[`auth._token.${NAME}`]).toBe('Bearer newer')
+    expect(local[`auth._refresh_token.${NAME}`]).toBe('newer-refresh')
+    const spent = revocations().map(({ token }) => token)
+    expect(spent).toContain(access)
+    expect(spent).not.toContain('newer')
+  })
+
   test('removes its own sign-in marker when it signs out', async () => {
     signIn()
     ctx.storage.setUniversal(`${NAME}.sign_in`, 'sign-in-old')
@@ -344,7 +371,7 @@ describe('Signing out', () => {
     expect(ctx.residue().cookies[`auth.${NAME}.sign_in`]).toBeUndefined()
   })
 
-  test('gives up on a login status or fallback request that never answers', async () => {
+  test('gives up on a Drupal logout, login status or fallback request that never answers', async () => {
     const options = strategyOptions(NAME)
     scheme = new DrupalScheme(ctx.$auth, {
       ...options,
@@ -373,10 +400,10 @@ describe('Signing out', () => {
         (config) =>
           config.url === '/user/login_status?_format=json' ||
           config.url === '/session/logout/token' ||
-          (config.url === '/user/logout?_format=json' &&
-            config.params.token === 'logout-session')
+          config.url === '/user/logout?_format=json'
       )
     expect(waited.map(({ url }) => url)).toEqual([
+      '/user/logout?_format=json',
       '/user/login_status?_format=json',
       '/session/logout/token',
       '/user/logout?_format=json',

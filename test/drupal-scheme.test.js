@@ -412,6 +412,7 @@ describe('DrupalScheme', () => {
       url: '/user/logout?_format=json',
       params: { token: 'logout-123' },
       withCredentials: true,
+      timeout: 5000,
     })
     expect(storage['drupal-authorization_code.logout_token']).toBeUndefined()
   })

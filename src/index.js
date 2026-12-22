@@ -230,7 +230,8 @@ const NuxtModule = function (moduleOptions = {}) {
   // consumer's secret, so the secret is never sent to a guess either. That
   // route revokes beside the token endpoint, where the module's own routes
   // get their tokens. A site that signs in or refreshes through another
-  // route may get them from another issuer, so it names its own revoke route.
+  // route may get them from another issuer, so it names a revoke route,
+  // this one included, to say where they are revoked.
   const passwordEndpoints = endpointsOf('drupal-password')
   const revokeUrl = revokeBeside(passwordEndpoints.token)
   const throughModule = (endpoint) =>
@@ -242,8 +243,9 @@ const NuxtModule = function (moduleOptions = {}) {
     passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE &&
     !(
       revokeUrl &&
-      throughModule(passwordEndpoints.login) &&
-      throughModule(passwordEndpoints.refresh)
+      (named('drupal-password') ||
+        (throughModule(passwordEndpoints.login) &&
+          throughModule(passwordEndpoints.refresh)))
     )
   ) {
     passwordEndpoints.revoke = false

@@ -64,24 +64,63 @@ export const withDrupalSession = (Base) =>
     }
 
     /**
-     * Runs a sign-in, and marks it once it has stored a new access token. A
-     * sign-in that fails, or stores nothing, leaves the mark as it was.
+     * The storage key a sign-out leaves when it stands aside for a sign-in
+     * still waiting on its grant. It holds that sign-in's logout token.
+     */
+    get signOutKey () {
+      return this.name + '.sign_out'
+    }
+
+    /**
+     * Runs a sign-in, and marks it once it has stored tokens of its own. A
+     * sign-in that stores none leaves the mark as it was.
+     *
+     * By default a new access token afterwards counts as the sign-in's. A
+     * scheme that can see a refresh store tokens meanwhile passes `stored`,
+     * which says whether the sign-in itself stored them.
      *
      * @param {Function} signIn - The sign-in, awaited.
+     * @param {Function} [stored] - Whether the sign-in stored tokens.
      * @returns {*} What `signIn` returned.
      */
-    async markingSignIn (signIn) {
+    async markingSignIn (signIn, stored) {
       const before = this.token.get()
       try {
         return await signIn()
       } finally {
         const after = this.token.get()
-        if (after && after !== before) {
+        if (after && (stored ? stored() : after !== before)) {
           this.$auth.$storage.setUniversal(
             this.signInKey,
             Date.now().toString(36) + '.' + Math.random().toString(36).slice(2)
           )
         }
+      }
+    }
+
+    /**
+     * Ends a sign-in that opened a Drupal session and then failed. If a
+     * sign-out stood aside for it, this sign-in was the only reason it did,
+     * so the sign-out is finished here.
+     *
+     * @param {string} opened - The logout token this sign-in stored.
+     * @param {Function} logout - The scheme's own sign-out, awaited.
+     */
+    async finishSignOutFor (opened, logout) {
+      if (this.$auth.$storage.getUniversal(this.signOutKey) !== opened) return
+      this.$auth.$storage.removeUniversal(this.signOutKey)
+      await logout()
+      this.clearStorage()
+    }
+
+    /**
+     * Forgets a sign-out that stood aside for a sign-in that succeeded.
+     *
+     * @param {string} opened - The logout token this sign-in stored.
+     */
+    keepSignInFor (opened) {
+      if (this.$auth.$storage.getUniversal(this.signOutKey) === opened) {
+        this.$auth.$storage.removeUniversal(this.signOutKey)
       }
     }
 
@@ -235,6 +274,7 @@ export const withDrupalSession = (Base) =>
           url,
           params: { token },
           withCredentials: true,
+          timeout: SESSION_TIMEOUT,
         })
       } catch (error) {
         // Anything but a 403 leaves the session possibly alive, and the token
@@ -432,7 +472,18 @@ export const withDrupalSession = (Base) =>
       const started = this.$auth.$storage.getUniversal(this.logoutTokenKey)
       const mark = this.$auth.$storage.getUniversal(this.signInKey)
       await this.endSession({ explicit: true })
-      if (this.supersedes(started) || this.signedInSince(mark)) {
+      const overtaken = () =>
+        this.supersedes(started) || this.signedInSince(mark)
+      if (overtaken()) {
+        // A sign-in with a session stores its logout token before its grant.
+        // Until it leaves a mark, the grant may still fail, and that sign-in
+        // finishes this sign-out if it does.
+        if (!this.signedInSince(mark)) {
+          this.$auth.$storage.setUniversal(
+            this.signOutKey,
+            this.$auth.$storage.getUniversal(this.logoutTokenKey)
+          )
+        }
         await this.revokeTokens(tokens)
         return
       }
@@ -443,10 +494,14 @@ export const withDrupalSession = (Base) =>
       // Cleared before the revocations, not after. The visitor is signed out
       // locally already, so a sign-in can start while they run, and clearing
       // late would delete its keys. A logout endpoint that navigates away
-      // could also unload the page before a late clear ran.
-      this.clearStorage()
-      if (mark && this.$auth.$storage.getUniversal(this.signInKey) === mark) {
-        this.$auth.$storage.removeUniversal(this.signInKey)
+      // could also unload the page before a late clear ran. A sign-in in
+      // another tab while `logout` ran owns the shared keys by now, so they
+      // are left alone; the reset inside `logout` is auth-next's.
+      if (!overtaken()) {
+        this.clearStorage()
+        if (mark && this.$auth.$storage.getUniversal(this.signInKey) === mark) {
+          this.$auth.$storage.removeUniversal(this.signInKey)
+        }
       }
       const seen = new Set()
       await this.revokeTokens(

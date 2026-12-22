@@ -110,6 +110,29 @@ describe('The password grant revoke route', () => {
     expect(strategy.endpoints.revoke).toBe(false)
   })
 
+  test('stays mounted when the site names it beside another login route', () => {
+    const { paths, strategy } = mounted({
+      endpoints: {
+        login: { url: 'https://issuer.example/oauth/token' },
+        revoke: '/_auth/drupal-password/revoke',
+      },
+    })
+    expect(paths).toContain('/_auth/drupal-password/revoke')
+    expect(strategy.endpoints.revoke).toBe('/_auth/drupal-password/revoke')
+  })
+
+  test('is not mounted when the site names it but the token endpoint has no revoke route', () => {
+    const { paths, strategy } = mounted({
+      endpoints: {
+        token: 'https://issuer.example/token',
+        refresh: '/api/refresh',
+        revoke: '/_auth/drupal-password/revoke',
+      },
+    })
+    expect(paths).not.toContain('/_auth/drupal-password/revoke')
+    expect(strategy.endpoints.revoke).toBe(false)
+  })
+
   test('stays mounted when the site keeps the module routes', () => {
     const { paths, strategy } = mounted({
       endpoints: { login: { url: '/_auth/drupal-password/token' } },

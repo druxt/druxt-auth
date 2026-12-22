@@ -51,6 +51,17 @@ export class RefreshScheme {
     return { refresh: 'login', endpoint, options }
   }
 
+  // As the real one: a sign-in stores both tokens, a refresh the access
+  // token and, by default, the refresh token.
+  updateTokens(response, { isRefreshing = false } = {}) {
+    const { access_token: token, refresh_token: refresh } = response.data
+    this.$auth.$storage.setUniversal('_token.' + this.name, 'Bearer ' + token)
+    if (refresh) {
+      this.$auth.$storage.setUniversal('_refresh_token.' + this.name, refresh)
+    }
+    return isRefreshing
+  }
+
   reset(options) {
     this.resets = (this.resets || 0) + 1
     this.lastReset = options

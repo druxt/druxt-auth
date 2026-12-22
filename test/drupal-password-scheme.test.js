@@ -315,6 +315,7 @@ describe('DrupalPasswordScheme', () => {
       url: '/user/logout?_format=json',
       params: { token: 'logout-123' },
       withCredentials: true,
+      timeout: 5000,
     })
     expect(storage['drupal-password.logout_token']).toBeUndefined()
     expect(result).toStrictEqual({ refresh: 'logout' })
@@ -371,8 +372,9 @@ describe('DrupalPasswordScheme', () => {
     // What the grant leaves: a new access token in storage.
     const granting = (token) =>
       grant.mockImplementation(async function () {
-        storage['_token.drupal-password'] = 'Bearer ' + token
-        return { data: { access_token: token } }
+        const response = { data: { access_token: token } }
+        this.updateTokens(response)
+        return response
       })
 
     test('a sign-in without a session, which stores no logout token', async () => {
@@ -398,6 +400,120 @@ describe('DrupalPasswordScheme', () => {
       grant.mockRejectedValue(httpError(400, 'invalid_grant'))
       await expect(scheme().login(credentials)).rejects.toThrow()
       expect(storage['drupal-password.sign_in']).toBeUndefined()
+    })
+
+    test('not a refresh while a grant that fails is waiting', async () => {
+      storage['_token.drupal-password'] = 'Bearer old'
+      grant.mockImplementation(async function () {
+        this.updateTokens(
+          { data: { access_token: 'refreshed' } },
+          { isRefreshing: true }
+        )
+        throw httpError(400, 'invalid_grant')
+      })
+      await expect(scheme().login(credentials)).rejects.toThrow()
+      expect(storage['_token.drupal-password']).toBe('Bearer refreshed')
+      expect(storage['drupal-password.sign_in']).toBeUndefined()
+    })
+
+    test('a grant that stores its tokens, though the sign-in then fails', async () => {
+      // auth-next fetches the user after storing the tokens; a failure there
+      // rejects the sign-in, and the tokens it stored are still its own.
+      grant.mockImplementation(async function () {
+        this.updateTokens({ data: { access_token: 'granted' } })
+        throw httpError(500, 'userinfo failed')
+      })
+      await expect(scheme().login(credentials)).rejects.toThrow()
+      expect(typeof storage['drupal-password.sign_in']).toBe('string')
+    })
+
+    test('a sign-out that stood aside for a sign-in whose grant fails still signs out', async () => {
+      // The sign-in stores its logout token before the grant. A sign-out
+      // waiting on Drupal sees it and stands aside; when the grant is then
+      // refused, nothing else would sign the visitor out here.
+      const reset = jest.spyOn(RefreshScheme.prototype, 'logout')
+      storage['drupal-password.logout_token'] = 'logout-old'
+      storage['_token.drupal-password'] = 'Bearer old'
+      storage['drupal-password.sign_in'] = 'sign-in-old'
+      const signer = scheme({ session: true })
+      let refuseGrant, signingIn
+      grant.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            refuseGrant = reject
+          })
+      )
+      $auth.request.mockImplementation(async ({ url, params }) => {
+        if (
+          url === '/user/logout?_format=json' &&
+          params.token === 'logout-old'
+        ) {
+          signingIn = signer.login(credentials)
+          while (storage['drupal-password.logout_token'] !== 'logout-new') {
+            await new Promise((resolve) => setTimeout(resolve))
+          }
+          return { data: '' }
+        }
+        if (url === '/user/login?_format=json')
+          return loginResponse('logout-new')
+        return { data: '' }
+      })
+
+      await signer.logout()
+      expect(reset).not.toHaveBeenCalled()
+
+      refuseGrant(httpError(400, 'invalid_grant'))
+      await expect(signingIn).rejects.toThrow('invalid_grant')
+
+      expect(reset).toHaveBeenCalledTimes(1)
+      expect($auth.$storage.removeCookie).toHaveBeenCalled()
+      expect(
+        Object.keys(storage).filter((key) => /sign_out/.test(key))
+      ).toEqual([])
+      reset.mockRestore()
+    })
+
+    test('a sign-in whose grant succeeds keeps what it stored', async () => {
+      const reset = jest.spyOn(RefreshScheme.prototype, 'logout')
+      storage['drupal-password.logout_token'] = 'logout-old'
+      const signer = scheme({ session: true })
+      let finishGrant, signingIn
+      grant.mockImplementation(function () {
+        return new Promise((resolve) => {
+          finishGrant = () => {
+            const response = { data: { access_token: 'new' } }
+            this.updateTokens(response)
+            resolve(response)
+          }
+        })
+      })
+      $auth.request.mockImplementation(async ({ url, params }) => {
+        if (
+          url === '/user/logout?_format=json' &&
+          params.token === 'logout-old'
+        ) {
+          signingIn = signer.login(credentials)
+          while (storage['drupal-password.logout_token'] !== 'logout-new') {
+            await new Promise((resolve) => setTimeout(resolve))
+          }
+          return { data: '' }
+        }
+        if (url === '/user/login?_format=json')
+          return loginResponse('logout-new')
+        return { data: '' }
+      })
+
+      await signer.logout()
+      finishGrant()
+      await signingIn
+
+      expect(reset).not.toHaveBeenCalled()
+      expect(storage['_token.drupal-password']).toBe('Bearer new')
+      expect(storage['drupal-password.logout_token']).toBe('logout-new')
+      expect(
+        Object.keys(storage).filter((key) => /sign_out/.test(key))
+      ).toEqual([])
+      reset.mockRestore()
     })
 
     test('a sign-out overtaken by a sign-in without a session leaves it alone', async () => {
