@@ -109,4 +109,48 @@ describe("A site's strategy entry", () => {
     ])
     expect(s['drupal-authorization_code'].clientId).toBe('mock-client-id')
   })
+
+  test('a disabled password strategy is left out, and setup carries on', () => {
+    const s = strategies({ strategies: { 'drupal-password': false } })
+    expect(s['drupal-password']).toBe(false)
+    expect(s['drupal-authorization_code'].clientId).toBe('mock-client-id')
+  })
+
+  test('the authorization code strategy revokes beside the token endpoint a site names', () => {
+    // A site that issues tokens elsewhere sends the revocation there too,
+    // not to the module's Drupal, which never issued them.
+    const s = strategies({
+      strategies: {
+        'drupal-authorization_code': {
+          endpoints: { token: 'https://issuer.example/oauth/token' },
+        },
+      },
+    })['drupal-authorization_code']
+    expect(s.endpoints.revoke).toBe('https://issuer.example/oauth/revoke')
+  })
+
+  test('a token endpoint with no revoke route beside it turns revocation off', () => {
+    const s = strategies({
+      strategies: {
+        'drupal-authorization_code': {
+          endpoints: { token: 'https://issuer.example/token' },
+        },
+      },
+    })['drupal-authorization_code']
+    expect(s.endpoints.revoke).toBe(false)
+  })
+
+  test('a revoke endpoint the site names wins over the token endpoint', () => {
+    const s = strategies({
+      strategies: {
+        'drupal-authorization_code': {
+          endpoints: {
+            token: 'https://issuer.example/token',
+            revoke: 'https://issuer.example/revoke',
+          },
+        },
+      },
+    })['drupal-authorization_code']
+    expect(s.endpoints.revoke).toBe('https://issuer.example/revoke')
+  })
 })

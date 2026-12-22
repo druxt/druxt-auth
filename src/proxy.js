@@ -25,8 +25,15 @@ export const proxyEntries = (baseUrl) => [
   // The browser exchanges the code for a token, so this has to answer on
   // the site's origin too. Drupal's is usually private.
   ['/oauth/token', { target: baseUrl }],
+  // Revoking at sign-out, for the authorization code strategy, whose public
+  // consumer posts from the browser.
+  ['/oauth/revoke', { target: baseUrl }],
   // Ending a session this module did not open needs Drupal's CSRF token,
   // fetched same-origin. Without the proxy, that fetch 404s on the site and
   // the documented `sessionLogout` route is never reached.
   ['/session/token', { target: baseUrl }],
+  // drupal/logout_token's route, read the same way when `logoutToken` is set.
+  ['/session/logout/token', { target: baseUrl }],
+  // Asked whether a session is still open when Drupal refuses a logout.
+  ['/user/login_status', { target: baseUrl }],
 ]

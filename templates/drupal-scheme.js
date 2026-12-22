@@ -55,10 +55,15 @@ export default class DrupalScheme extends withDrupalSession(Oauth2Scheme) {
     return super.login(options)
   }
 
+  /**
+   * Finishes the authorization code flow, marking the sign-in when it stores
+   * a token. See `markingSignIn`.
+   */
+  async _handleCallback () {
+    return this.markingSignIn(() => super._handleCallback())
+  }
+
   async logout () {
-    // Signing out locally happens either way. A Drupal session this could
-    // not reach is not a reason to strand the visitor signed in here.
-    await this.drupalLogout()
-    return super.logout()
+    return this.signOutWith(() => super.logout())
   }
 }

@@ -143,12 +143,32 @@ It adds two auth strategies that can be used via the `$auth` plugin:
   A Drupal session already open in the browser refuses these credentials,
   rather than signing the visitor in as whoever left it there. A session this
   module opened is ended and the sign in retried, so an abandoned
-  authorisation does not lock anyone out. Any other session is refused, and
+  authorisation does not lock anyone out. That holds when the stored logout
+  token has gone stale too. Drupal refuses it, so the module asks
+  `/user/login_status` whether the session is still open, and if it is, ends
+  it the way it ends a session it did not open. Any other session is refused, and
   the error has `sessionInUse` set so a form can say why.
 
-  Drupal core cannot end a session it did not issue a logout token for. Add a
-  route to the backend that can, point `sessionLogout` at it, and that session
-  is ended instead of refused. Writing the route is the site's job:
+  Drupal core cannot end a session it did not issue a logout token for.
+  [Logout Token](https://www.drupal.org/project/logout_token) gives an open
+  session its token, and the module then ends it with core's own logout, so
+  the session is ended instead of refused. Install it on the backend and point
+  `logoutToken` at its route:
+
+  ```js
+  auth: {
+    strategies: {
+      'drupal-authorization_code': {
+        endpoints: {
+          logoutToken: '/session/logout/token',
+        },
+      },
+    },
+  },
+  ```
+
+  A site with a route of its own that ends the session points
+  `sessionLogout` at it instead. It is tried only when `logoutToken` is unset:
 
   ```js
   auth: {
@@ -240,21 +260,55 @@ Both of the following apply:
 
 ## Logging out
 
-`$auth.logout()` ends the frontend session and nothing else. Simple OAuth
-does not serve a revocation endpoint, so the tokens it issued stay valid until they
-expire, and the refresh token can still mint new access tokens for its whole
-lifetime. Ending them at logout needs a revocation route on the Drupal side
-([issue 2945273](https://www.drupal.org/project/simple_oauth/issues/2945273)
-carries a patch), called through the Nuxt proxy so it shares the frontend
-origin.
+`$auth.logout()` ends the Drupal session when the scheme opened one, signs
+out of **nuxt/auth**, then revokes the access and refresh tokens and removes
+the storage keys **nuxt/auth** leaves holding `"false"`, from cookies and
+localStorage both.
 
-It also leaves its own storage keys behind, in both cookies and localStorage,
-holding the string `"false"`. The keys are named for the strategy, so
-`auth._token.drupal-authorization_code`, not `auth._token.druxt`.
+Revoking needs a revocation endpoint on Drupal. Simple OAuth has none;
+[Simple OAuth Revoke](https://www.drupal.org/project/simple_oauth_revoke)
+adds `POST /oauth/revoke`. Without it the request fails quietly and the
+tokens stay valid until they expire, which is how a sign-out behaved before.
+Set `endpoints.revoke: false` on a strategy to send nothing. On
+`drupal-password` that also leaves its server route out.
 
-`example/nuxt/pages/user/logout.vue` is a logout page that clears them and
-forces a full page load, which is also what empties the DruxtStore of content
-fetched while logged in.
+| Strategy                    | Revokes through                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `drupal-password`           | `/_auth/drupal-password/revoke`, a server route that adds the consumer's secret as the token route does |
+| `drupal-authorization_code` | The `/oauth/revoke` beside its `endpoints.token`                                                        |
+
+Both revoke at the `/oauth/revoke` beside the strategy's `endpoints.token`, so
+tokens go back to the server that issued them. A token endpoint that doesn't
+end in `/oauth/token` has no such route, and revoking is then off unless the
+strategy names `endpoints.revoke` itself. On `drupal-password` it is off too
+when `endpoints.login` or `endpoints.refresh` points away from the module's
+token route, because those tokens may come from another issuer. Naming
+`endpoints.revoke`, even as `/_auth/drupal-password/revoke`, turns it back on.
+
+Tokens a refresh stores while the sign-out waits on Drupal are revoked too.
+A failed revocation never stops the sign-out, and a revocation that gets no
+answer within five seconds is given up. So are Drupal's logout, the login
+status check and the requests that end a session through `logoutToken` or
+`sessionLogout`.
+
+When Drupal's logout fails without an answer, such as on a network error, the
+logout token stays stored, so a later sign-out can still end that session.
+If `logoutToken` or `sessionLogout`, below, ends it instead, the token is
+discarded.
+When Drupal refuses it with a 403, the token is stale and is discarded. The
+module then asks `/user/login_status` whether the session is still open, and
+ends one that is through `logoutToken` or `sessionLogout`, if either is set.
+Only a sign-out the visitor asks for uses those, even with no token stored,
+so it can end a session the module didn't open. A reset, which runs at the
+start of a sign-in and when a refresh fails, stops at Drupal's logout.
+A sign-in that finishes while a sign-out is ending the session, in the same
+tab or another, keeps its session and its tokens: the sign-out spends only
+its own tokens and leaves the rest alone. That holds for a sign-in without a
+Drupal session too, which every sign-in marks in storage and a refresh never
+does. If the sign-in's grant then fails, it finishes the sign-out instead.
+
+Emptying the DruxtStore of content fetched while signed in is left to the
+site: reload the page once `logout()` resolves.
 
 ## Signing in
 

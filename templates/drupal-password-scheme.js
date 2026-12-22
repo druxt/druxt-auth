@@ -57,42 +57,62 @@ export default class DrupalPasswordScheme extends withDrupalSession(
    * `openSession` ends a stale session this scheme left behind, awaited, so a
    * new sign-in never races that teardown. A grant refused after the session
    * opened ends it again. Either way a refused sign-in leaves nothing behind.
+   * One whose grant stores tokens leaves its mark, with or without a
+   * session; a refresh meanwhile does not count. A grant refused after a
+   * sign-out stood aside for this sign-in finishes that sign-out.
    *
    * @param {object} endpoint - The request, with `data.username` and
    *   `data.password`, as `loginWith` passes it.
    */
   async login (endpoint = {}, options) {
-    if (!this.options.session) return super.login(endpoint, options)
+    this.granted = false
+    return this.markingSignIn(async () => {
+      if (!this.options.session) return super.login(endpoint, options)
 
-    const { username, password } = (endpoint || {}).data || {}
-    // The grant names the fields `username` and `password`; Drupal's JSON
-    // login names them `name` and `pass`. The caller sends the grant's.
-    await this.openSession({ name: username, pass: password })
-    // The token this sign-in just opened. A concurrent sign-in can replace it
-    // before the grant returns, and the cleanup below must end this session,
-    // not that one.
-    const opened = this.$auth.$storage.getUniversal(this.logoutTokenKey)
-    try {
-      return await super.login(endpoint, { ...(options || {}), reset: false })
-    } catch (error) {
-      // Left open, the session outlives a sign-in the frontend reports as
-      // failed, and the next person at this browser reaches Drupal's pages
-      // signed in as this one. Skipped when another sign-in has taken over
-      // the token, whose session is not this one's to end.
-      if (this.$auth.$storage.getUniversal(this.logoutTokenKey) === opened) {
-        await this.drupalLogout()
+      const { username, password } = (endpoint || {}).data || {}
+      // The grant names the fields `username` and `password`; Drupal's JSON
+      // login names them `name` and `pass`. The caller sends the grant's.
+      await this.openSession({ name: username, pass: password })
+      // The token this sign-in just opened. A concurrent sign-in can replace it
+      // before the grant returns, and the cleanup below must end this session,
+      // not that one.
+      const opened = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      try {
+        const response = await super.login(endpoint, {
+          ...(options || {}),
+          reset: false,
+        })
+        this.keepSignInFor(opened)
+        return response
+      } catch (error) {
+        // Left open, the session outlives a sign-in the frontend reports as
+        // failed, and the next person at this browser reaches Drupal's pages
+        // signed in as this one. Skipped when another sign-in has taken over
+        // the token, whose session is not this one's to end.
+        if (this.$auth.$storage.getUniversal(this.logoutTokenKey) === opened) {
+          await this.drupalLogout()
+        }
+        await this.finishSignOutFor(opened, () => super.logout())
+        throw error
       }
-      throw error
-    }
+    }, () => this.granted)
   }
 
   /**
-   * Ends the Drupal session too, when one was opened, then signs out the
-   * way the refresh scheme does. Without a logout token there is nothing
-   * to end and nothing is requested, so a token-only site pays nothing.
+   * Stores the tokens, and notes when a sign-in's grant stored them rather
+   * than a refresh, so only a sign-in is marked.
+   */
+  updateTokens (response, options = {}) {
+    const result = super.updateTokens(response, options)
+    if (!options.isRefreshing) this.granted = true
+    return result
+  }
+
+  /**
+   * Ends the Drupal session too, then signs out the way the refresh scheme
+   * does, revokes the tokens and clears storage. See `signOutWith`.
    */
   async logout (...args) {
-    await this.drupalLogout()
-    return super.logout(...args)
+    return this.signOutWith(() => super.logout(...args))
   }
 }

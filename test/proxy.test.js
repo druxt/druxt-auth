@@ -58,12 +58,18 @@ describe('The proxy entries', () => {
     // call a site's sessionLogout route. Without the proxy, the fetch 404s
     // on the site and the sign-in is refused as a session in use.
     expect(proxied('GET', '/session/token')).toBe(true)
+    expect(proxied('GET', '/session/logout/token')).toBe(true)
+    expect(proxied('GET', '/user/login_status')).toBe(true)
   })
 
   test('carry the token exchange, which the browser makes', () => {
     // Without this the browser posts to Drupal's own origin, which it
     // cannot reach when that origin is private: the normal decoupled shape.
     expect(proxied('POST', '/oauth/token')).toBe(true)
+  })
+
+  test('carry the revocation, which the browser makes at sign-out', () => {
+    expect(proxied('POST', '/oauth/revoke')).toBe(true)
   })
 
   test('take the session paths for POST only, so the pages still render', () => {

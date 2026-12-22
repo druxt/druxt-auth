@@ -5,6 +5,11 @@ import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { proxyEntries } from './proxy'
 
+// How long the server waits on Drupal's revocation, in milliseconds.
+const REVOKE_TIMEOUT = 5000
+const PASSWORD_REVOKE_ROUTE = '/_auth/drupal-password/revoke'
+const PASSWORD_TOKEN_ROUTE = '/_auth/drupal-password/token'
+
 const isPlainObject = (value) =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
@@ -33,6 +38,16 @@ const extendStrategies = (builtIn, site) => {
   }
   return strategies
 }
+
+/**
+ * Simple OAuth's revoke route beside a token endpoint, or `false` for an
+ * endpoint with no such sibling: a token is revoked where it was issued, and
+ * not sent to a guess.
+ */
+const revokeBeside = (token) =>
+  typeof token === 'string' && /\/oauth\/token$/.test(token)
+    ? token.replace(/\/oauth\/token$/, '/oauth/revoke')
+    : false
 
 // eslint-disable-next-line no-unused-vars
 const NuxtModule = function (moduleOptions = {}) {
@@ -135,6 +150,10 @@ const NuxtModule = function (moduleOptions = {}) {
           // this request, and cannot reach Drupal's origin when it is private.
           token: (!proxy ? baseUrl : '') + '/oauth/token',
           userInfo: (!proxy ? baseUrl : '') + '/oauth/userinfo',
+          // Signing out revokes the tokens here, and a site that moves the
+          // token endpoint moves this with it. Simple OAuth has no such
+          // route; drupal/simple_oauth_revoke adds it. `false` turns it off.
+          revoke: (!proxy ? baseUrl : '') + '/oauth/revoke',
         },
         clientId:
           (options.auth || {}).clientId || process.env.DRUXT_AUTH_CLIENT_ID,
@@ -167,12 +186,15 @@ const NuxtModule = function (moduleOptions = {}) {
           token: baseUrl + '/oauth/token',
           login: {
             baseURL: '',
-            url: '/_auth/drupal-password/token',
+            url: PASSWORD_TOKEN_ROUTE,
           },
           logout: false,
+          // Through this module's server route, which adds the consumer's
+          // secret the way the token route does.
+          revoke: PASSWORD_REVOKE_ROUTE,
           refresh: {
             baseURL: '',
-            url: '/_auth/drupal-password/token',
+            url: PASSWORD_TOKEN_ROUTE,
           },
           user: {
             url: (!proxy ? baseUrl : '') + '/oauth/userinfo',
@@ -191,9 +213,111 @@ const NuxtModule = function (moduleOptions = {}) {
     siteStrategies
   )
 
+  // Tokens are revoked where they were issued, beside the token endpoint a
+  // site can point at another issuer, unless the site names a revoke route.
+  // A strategy the site turned off has no endpoints to read.
+  const endpointsOf = (name) =>
+    (this.options.auth.strategies[name] || {}).endpoints || {}
+  const named = (name) =>
+    'revoke' in (((siteStrategies || {})[name] || {}).endpoints || {})
+
+  const browserEndpoints = endpointsOf('drupal-authorization_code')
+  if (browserEndpoints.token && !named('drupal-authorization_code')) {
+    browserEndpoints.revoke = revokeBeside(browserEndpoints.token)
+  }
+
+  // The password grant's goes through the route below, which adds the
+  // consumer's secret, so the secret is never sent to a guess either. That
+  // route revokes beside the token endpoint, where the module's own routes
+  // get their tokens. A site that signs in or refreshes through another
+  // route may get them from another issuer, so it names a revoke route,
+  // this one included, to say where they are revoked.
+  const passwordEndpoints = endpointsOf('drupal-password')
+  const revokeUrl = revokeBeside(passwordEndpoints.token)
+  const throughModule = (endpoint) =>
+    endpoint === PASSWORD_TOKEN_ROUTE ||
+    (isPlainObject(endpoint) &&
+      endpoint.url === PASSWORD_TOKEN_ROUTE &&
+      !endpoint.baseURL)
+  if (
+    passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE &&
+    !(
+      revokeUrl &&
+      (named('drupal-password') ||
+        (throughModule(passwordEndpoints.login) &&
+          throughModule(passwordEndpoints.refresh)))
+    )
+  ) {
+    passwordEndpoints.revoke = false
+  }
+
+  // Registered before the token route, whose own unshift then keeps it first.
+  // The request carries the consumer's secret, so only the token and its type
+  // come from the caller. Not mounted when nothing uses it.
+  if (passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE) {
+    this.options.serverMiddleware.unshift({
+      path: PASSWORD_REVOKE_ROUTE,
+      handler: async (req, res, next) => {
+        if (req.method !== 'POST') {
+          return next()
+        }
+
+        await bodyParser.urlencoded({ extended: false })(
+          req,
+          res,
+          async (err) => {
+            // The parser's own status, such as 413 for a body over its limit.
+            if (err) {
+              res.statusCode = err.status || err.statusCode || 400
+              return res.end()
+            }
+            const { token, token_type_hint: hint } = req.body || {}
+            if (!token) {
+              res.statusCode = 400
+              return res.end()
+            }
+
+            const secret =
+              (options.auth || {}).clientSecret ||
+              process.env.DRUXT_AUTH_CLIENT_SECRET
+            const postData = new URLSearchParams({
+              token: String(token),
+              ...(hint ? { token_type_hint: String(hint) } : {}),
+              client_id:
+                (options.auth || {}).passwordClientId ||
+                (options.auth || {}).clientId ||
+                process.env.DRUXT_AUTH_CLIENT_ID,
+              ...(secret ? { client_secret: secret } : {}),
+            }).toString()
+
+            try {
+              await axios.post(revokeUrl, postData, {
+                headers: {
+                  'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                // A 307 or 308 would resend the body, secret and token included,
+                // wherever it pointed. RFC 7009's endpoint has no reason to
+                // redirect, so none is followed.
+                maxRedirects: 0,
+                // Sign-out waits on this route. A stalled Drupal must not hold it.
+                timeout: REVOKE_TIMEOUT,
+              })
+              res.statusCode = 200
+            } catch (err) {
+              // The status alone: an error object carries the request, secret
+              // included, and must not reach a log.
+              res.statusCode = (err.response || {}).status || 502
+            }
+            res.end()
+          }
+        )
+      },
+    })
+  }
+
   // Add password grant server middleware.
   this.options.serverMiddleware.unshift({
-    path: '/_auth/drupal-password/token',
+    path: PASSWORD_TOKEN_ROUTE,
     handler: async (req, res, next) => {
       if (req.method !== 'POST') {
         return next()
