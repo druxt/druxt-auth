@@ -260,6 +260,19 @@ Both of the following apply:
 
 ## Logging out
 
+The module adds a `/user/logout` page, the path Drupal's account menu links
+"Log out" to, so a menu rendered with DruxtMenu signs the visitor out. The
+page runs in the browser alone. It calls `$auth.logout()`, then loads the
+`redirect.logout` path, `/` by default, as a full page, so nothing fetched
+while signed in stays in the DruxtStore. Drupal's `?token=` on the link is not
+needed: the strategy ends the Drupal session with the token it kept at sign
+in.
+
+Add your own `pages/user/logout.vue` and the module leaves the route alone,
+including when `pages/user.vue` nests it as a child route. The `logout` option
+moves the page, or turns it off with `false`. It can't share the `login`
+path, and the module stops with an error if it does.
+
 `$auth.logout()` ends the Drupal session when the scheme opened one, signs
 out of **nuxt/auth**, then revokes the access and refresh tokens and removes
 the storage keys **nuxt/auth** leaves holding `"false"`, from cookies and
@@ -307,8 +320,8 @@ its own tokens and leaves the rest alone. That holds for a sign-in without a
 Drupal session too, which every sign-in marks in storage and a refresh never
 does. If the sign-in's grant then fails, it finishes the sign-out instead.
 
-Emptying the DruxtStore of content fetched while signed in is left to the
-site: reload the page once `logout()` resolves.
+Called from your own code, `logout()` leaves emptying the DruxtStore to the
+site: reload the page once it resolves, as the logout page does.
 
 ## Signing in
 
@@ -383,10 +396,11 @@ Upstream this is [drupal.org issue 2946882](https://www.drupal.org/i/2946882).
 
 ## Options
 
-| Option             | Type               | Required | Default       | Description                                                                                                                                                                                                              |
-| ------------------ | ------------------ | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `clientId`         | `string`           | Yes      | `undefined`   | The Drupal Consumer's **Client ID** field, not its UUID                                                                                                                                                                  |
-| `passwordClientId` | `string`           | No       | `clientId`    | The Consumer the password grant authenticates as, when it differs from the browser flow's.                                                                                                                               |
-| `clientSecret`     | `string`           | No       | `undefined`   | The Drupal Consumer API secret. The password grant sends it, and a public Consumer needs none.                                                                                                                           |
-| `login`            | `string`/`boolean` | No       | `/user/login` | Where the sign in page goes. `false` leaves it out. A page the site already has always wins.                                                                                                                             |
-| `scope`            | `array`            | No       | `undefined`   | The OAuth scopes to request. When unset, no `scope` parameter is sent and Simple OAuth 6 falls back to the consumer's own **Authorization code scopes** - so either set this option or configure scopes on the consumer. |
+| Option             | Type               | Required | Default        | Description                                                                                                                                                                                                              |
+| ------------------ | ------------------ | -------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `clientId`         | `string`           | Yes      | `undefined`    | The Drupal Consumer's **Client ID** field, not its UUID                                                                                                                                                                  |
+| `passwordClientId` | `string`           | No       | `clientId`     | The Consumer the password grant authenticates as, when it differs from the browser flow's.                                                                                                                               |
+| `clientSecret`     | `string`           | No       | `undefined`    | The Drupal Consumer API secret. The password grant sends it, and a public Consumer needs none.                                                                                                                           |
+| `login`            | `string`/`boolean` | No       | `/user/login`  | Where the sign in page goes. `false` leaves it out. A page the site already has always wins.                                                                                                                             |
+| `logout`           | `string`/`boolean` | No       | `/user/logout` | Where the logout page goes. `false` leaves it out. A page the site already has always wins.                                                                                                                              |
+| `scope`            | `array`            | No       | `undefined`    | The OAuth scopes to request. When unset, no `scope` parameter is sent and Simple OAuth 6 falls back to the consumer's own **Authorization code scopes** - so either set this option or configure scopes on the consumer. |
