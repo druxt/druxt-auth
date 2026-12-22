@@ -94,6 +94,30 @@ describe('The password grant revoke route', () => {
     expect(strategy.endpoints.revoke).toBe(false)
   })
 
+  test('is not mounted when the site signs in through another route', () => {
+    const { paths, strategy } = mounted({
+      endpoints: { login: { url: 'https://issuer.example/oauth/token' } },
+    })
+    expect(paths).not.toContain('/_auth/drupal-password/revoke')
+    expect(strategy.endpoints.revoke).toBe(false)
+  })
+
+  test('is not mounted when the site refreshes through another route', () => {
+    const { paths, strategy } = mounted({
+      endpoints: { refresh: '/api/refresh' },
+    })
+    expect(paths).not.toContain('/_auth/drupal-password/revoke')
+    expect(strategy.endpoints.revoke).toBe(false)
+  })
+
+  test('stays mounted when the site keeps the module routes', () => {
+    const { paths, strategy } = mounted({
+      endpoints: { login: { url: '/_auth/drupal-password/token' } },
+    })
+    expect(paths).toContain('/_auth/drupal-password/revoke')
+    expect(strategy.endpoints.revoke).toBe('/_auth/drupal-password/revoke')
+  })
+
   test('sits after the token route, which stays first', () => {
     const nuxt = {
       addModule: jest.fn(),

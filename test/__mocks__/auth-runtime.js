@@ -37,6 +37,14 @@ export class RefreshScheme {
     this.$auth = $auth
     this.options = merge(options, [])
     this.name = this.options.name
+    // Read from storage under the keys the real ones use, so a test that
+    // stores a token is seen the way the real scheme would see it.
+    const read = (key) => () =>
+      ($auth.$storage || { getUniversal: () => undefined }).getUniversal(
+        key + this.name
+      )
+    this.token = { get: read('_token.') }
+    this.refreshToken = { get: read('_refresh_token.') }
   }
 
   login(endpoint, options) {

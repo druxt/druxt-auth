@@ -8,6 +8,7 @@ import { proxyEntries } from './proxy'
 // How long the server waits on Drupal's revocation, in milliseconds.
 const REVOKE_TIMEOUT = 5000
 const PASSWORD_REVOKE_ROUTE = '/_auth/drupal-password/revoke'
+const PASSWORD_TOKEN_ROUTE = '/_auth/drupal-password/token'
 
 const isPlainObject = (value) =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -185,7 +186,7 @@ const NuxtModule = function (moduleOptions = {}) {
           token: baseUrl + '/oauth/token',
           login: {
             baseURL: '',
-            url: '/_auth/drupal-password/token',
+            url: PASSWORD_TOKEN_ROUTE,
           },
           logout: false,
           // Through this module's server route, which adds the consumer's
@@ -193,7 +194,7 @@ const NuxtModule = function (moduleOptions = {}) {
           revoke: PASSWORD_REVOKE_ROUTE,
           refresh: {
             baseURL: '',
-            url: '/_auth/drupal-password/token',
+            url: PASSWORD_TOKEN_ROUTE,
           },
           user: {
             url: (!proxy ? baseUrl : '') + '/oauth/userinfo',
@@ -226,10 +227,25 @@ const NuxtModule = function (moduleOptions = {}) {
   }
 
   // The password grant's goes through the route below, which adds the
-  // consumer's secret, so the secret is never sent to a guess either.
+  // consumer's secret, so the secret is never sent to a guess either. That
+  // route revokes beside the token endpoint, where the module's own routes
+  // get their tokens. A site that signs in or refreshes through another
+  // route may get them from another issuer, so it names its own revoke route.
   const passwordEndpoints = endpointsOf('drupal-password')
   const revokeUrl = revokeBeside(passwordEndpoints.token)
-  if (passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE && !revokeUrl) {
+  const throughModule = (endpoint) =>
+    endpoint === PASSWORD_TOKEN_ROUTE ||
+    (isPlainObject(endpoint) &&
+      endpoint.url === PASSWORD_TOKEN_ROUTE &&
+      !endpoint.baseURL)
+  if (
+    passwordEndpoints.revoke === PASSWORD_REVOKE_ROUTE &&
+    !(
+      revokeUrl &&
+      throughModule(passwordEndpoints.login) &&
+      throughModule(passwordEndpoints.refresh)
+    )
+  ) {
     passwordEndpoints.revoke = false
   }
 
@@ -299,7 +315,7 @@ const NuxtModule = function (moduleOptions = {}) {
 
   // Add password grant server middleware.
   this.options.serverMiddleware.unshift({
-    path: '/_auth/drupal-password/token',
+    path: PASSWORD_TOKEN_ROUTE,
     handler: async (req, res, next) => {
       if (req.method !== 'POST') {
         return next()

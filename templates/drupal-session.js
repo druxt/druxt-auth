@@ -55,6 +55,49 @@ export const withDrupalSession = (Base) =>
     }
 
     /**
+     * The storage key for the mark a sign-in leaves. A refresh changes the
+     * tokens too, so they cannot tell a sign-in from a refresh; this can,
+     * because only a sign-in writes it.
+     */
+    get signInKey () {
+      return this.name + '.sign_in'
+    }
+
+    /**
+     * Runs a sign-in, and marks it once it has stored a new access token. A
+     * sign-in that fails, or stores nothing, leaves the mark as it was.
+     *
+     * @param {Function} signIn - The sign-in, awaited.
+     * @returns {*} What `signIn` returned.
+     */
+    async markingSignIn (signIn) {
+      const before = this.token.get()
+      try {
+        return await signIn()
+      } finally {
+        const after = this.token.get()
+        if (after && after !== before) {
+          this.$auth.$storage.setUniversal(
+            this.signInKey,
+            Date.now().toString(36) + '.' + Math.random().toString(36).slice(2)
+          )
+        }
+      }
+    }
+
+    /**
+     * Whether a sign-in has left a mark other than the one given, so the
+     * keys are that sign-in's and not the caller's.
+     *
+     * @param {string} [mark] - The mark the caller started with, if any.
+     * @returns {boolean} True when a different mark is stored now.
+     */
+    signedInSince (mark) {
+      const now = this.$auth.$storage.getUniversal(this.signInKey)
+      return !!now && now !== mark
+    }
+
+    /**
      * The endpoint named, or a failure that names it. Unset, the request
      * would go to the site's root and fail as the site being unreachable,
      * which points away from the configuration that is actually missing.
@@ -374,10 +417,11 @@ export const withDrupalSession = (Base) =>
      * visitor signed in here. Revoking is best effort too: a backend that is
      * down, or has no revocation route, still signs the visitor out.
      *
-     * A sign-in that finished while the session was being ended, in this tab
-     * or another, owns the keys and the session now. The reset would clear
-     * its tokens and end its session with its own logout token, so only this
-     * sign-out's tokens are spent.
+     * A sign-in that finished while the session was being ended owns the
+     * keys now. The reset would clear its tokens, and end its session with
+     * its own logout token, so only this sign-out's tokens are spent. A
+     * sign-in with a session stores a new logout token; one without stores
+     * only its mark, which a refresh never writes.
      *
      * @param {Function} logout - The scheme's own sign-out, awaited.
      * @returns {*} What `logout` returned, or nothing when a sign-in overtook
@@ -386,18 +430,30 @@ export const withDrupalSession = (Base) =>
     async signOutWith (logout) {
       const tokens = this.tokensToRevoke()
       const started = this.$auth.$storage.getUniversal(this.logoutTokenKey)
+      const mark = this.$auth.$storage.getUniversal(this.signInKey)
       await this.endSession({ explicit: true })
-      if (this.supersedes(started)) {
+      if (this.supersedes(started) || this.signedInSince(mark)) {
         await this.revokeTokens(tokens)
         return
       }
+      // A refresh while the session was ending stored a new pair. It is this
+      // sign-in's too, and dropped unrevoked it would stay valid.
+      const refreshed = this.tokensToRevoke()
       const result = await logout()
       // Cleared before the revocations, not after. The visitor is signed out
       // locally already, so a sign-in can start while they run, and clearing
       // late would delete its keys. A logout endpoint that navigates away
       // could also unload the page before a late clear ran.
       this.clearStorage()
-      await this.revokeTokens(tokens)
+      if (mark && this.$auth.$storage.getUniversal(this.signInKey) === mark) {
+        this.$auth.$storage.removeUniversal(this.signInKey)
+      }
+      const seen = new Set()
+      await this.revokeTokens(
+        [...tokens, ...refreshed].filter(
+          ([, token]) => !seen.has(token) && seen.add(token)
+        )
+      )
       return result
     }
 

@@ -346,9 +346,11 @@ try {
   const userinfo = await context.request.get(`${BACKEND}/oauth/userinfo`, {
     headers: { Authorization: carried.token },
   })
+  // 401 alone: any other failure, a 500 or a proxy's 502, proves nothing
+  // about the token.
   check(
-    'logout revokes the access token, which no longer reaches /oauth/userinfo',
-    userinfo.status() !== 200,
+    'logout revokes the access token, which /oauth/userinfo rejects',
+    userinfo.status() === 401,
     `HTTP ${userinfo.status()} from /oauth/userinfo`
   )
 
@@ -361,10 +363,11 @@ try {
       },
     })
     const body = await renewed.json().catch(() => ({}))
+    // The grant's own refusal of a revoked token, not any failure.
     check(
-      'logout revokes the refresh token, which no longer mints access tokens',
-      !(renewed.status() === 200 && !!body.access_token),
-      `HTTP ${renewed.status()}`
+      'logout revokes the refresh token, which the token endpoint refuses',
+      renewed.status() === 400 && body.error === 'invalid_grant',
+      `HTTP ${renewed.status()}, ${body.error || 'no error code'}`
     )
   } else {
     console.log('SKIP  refresh token after logout (set CLIENT_ID to run it)')
@@ -399,6 +402,50 @@ if (PASSWORD_CLIENT_ID) {
     'and a refresh token with it, so that session renews too',
     !!body.refresh_token
   )
+
+  // No Drupal session ends here, so only /oauth/revoke can spend these. The
+  // sign-out above ends one, and Simple OAuth revokes every token of a user
+  // whose session ends, so its checks pass with or without that route.
+  if (body.access_token && body.refresh_token) {
+    const answers = []
+    for (const [hint, token] of [
+      ['access_token', body.access_token],
+      ['refresh_token', body.refresh_token],
+    ]) {
+      const revoked = await context.request.post(
+        `${FRONTEND}/_auth/drupal-password/revoke`,
+        { form: { token, token_type_hint: hint } }
+      )
+      answers.push(revoked.status())
+    }
+    const userinfo = await context.request.get(`${BACKEND}/oauth/userinfo`, {
+      headers: { Authorization: `Bearer ${body.access_token}` },
+    })
+    check(
+      'the module route revokes the access token without a Drupal session',
+      answers[0] === 200 && userinfo.status() === 401,
+      `revoke HTTP ${answers[0]}, then HTTP ${userinfo.status()} from /oauth/userinfo`
+    )
+    const renewed = await context.request.post(
+      `${FRONTEND}/_auth/drupal-password/token`,
+      {
+        data: {
+          grant_type: 'refresh_token',
+          refresh_token: body.refresh_token,
+        },
+      }
+    )
+    const refusal = await renewed.json().catch(() => ({}))
+    check(
+      'and the refresh token, which the token route then refuses',
+      answers[1] === 200 &&
+        renewed.status() === 400 &&
+        refusal.error === 'invalid_grant',
+      `revoke HTTP ${answers[1]}, then HTTP ${renewed.status()}, ${
+        refusal.error || 'no error code'
+      }`
+    )
+  }
 }
 
 await browser.close()

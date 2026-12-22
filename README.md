@@ -280,8 +280,11 @@ Set `endpoints.revoke: false` on a strategy to send nothing. On
 Both revoke at the `/oauth/revoke` beside the strategy's `endpoints.token`, so
 tokens go back to the server that issued them. A token endpoint that doesn't
 end in `/oauth/token` has no such route, and revoking is then off unless the
-strategy names `endpoints.revoke` itself.
+strategy names `endpoints.revoke` itself. On `drupal-password` it is off too
+when `endpoints.login` or `endpoints.refresh` points away from the module's
+token route, because those tokens may come from another issuer.
 
+Tokens a refresh stores while the sign-out waits on Drupal are revoked too.
 A failed revocation never stops the sign-out, and a revocation that gets no
 answer within five seconds is given up. So are the login status check and the
 requests that end a session through `logoutToken` or `sessionLogout`.
@@ -298,7 +301,9 @@ so it can end a session the module didn't open. A reset, which runs at the
 start of a sign-in and when a refresh fails, stops at Drupal's logout.
 A sign-in that finishes while a sign-out is ending the session, in the same
 tab or another, keeps its session and its tokens: the sign-out spends only
-its own tokens and leaves the rest alone.
+its own tokens and leaves the rest alone. That holds for a sign-in without a
+Drupal session too, which every sign-in marks in storage and a refresh never
+does.
 
 Emptying the DruxtStore of content fetched while signed in is left to the
 site: reload the page once `logout()` resolves.

@@ -366,4 +366,61 @@ describe('DrupalPasswordScheme', () => {
     expect($auth.$storage.removeCookie).not.toHaveBeenCalled()
     reset.mockRestore()
   })
+
+  describe('marks each sign-in, so a sign-out it overtakes can tell', () => {
+    // What the grant leaves: a new access token in storage.
+    const granting = (token) =>
+      grant.mockImplementation(async function () {
+        storage['_token.drupal-password'] = 'Bearer ' + token
+        return { data: { access_token: token } }
+      })
+
+    test('a sign-in without a session, which stores no logout token', async () => {
+      granting('first')
+      const signer = scheme()
+      await signer.login(credentials)
+      const first = storage['drupal-password.sign_in']
+      expect(typeof first).toBe('string')
+      expect(first).not.toBe('')
+
+      granting('second')
+      await signer.login(credentials)
+      expect(storage['drupal-password.sign_in']).not.toBe(first)
+    })
+
+    test('a sign-in with a session', async () => {
+      granting('first')
+      await scheme({ session: true }).login(credentials)
+      expect(typeof storage['drupal-password.sign_in']).toBe('string')
+    })
+
+    test('not a grant that fails', async () => {
+      grant.mockRejectedValue(httpError(400, 'invalid_grant'))
+      await expect(scheme().login(credentials)).rejects.toThrow()
+      expect(storage['drupal-password.sign_in']).toBeUndefined()
+    })
+
+    test('a sign-out overtaken by a sign-in without a session leaves it alone', async () => {
+      const reset = jest.spyOn(RefreshScheme.prototype, 'logout')
+      storage['drupal-password.sign_in'] = 'sign-in-old'
+      $auth.request.mockImplementation(async ({ url }) => {
+        if (url === '/session/logout/token') {
+          storage['drupal-password.sign_in'] = 'sign-in-new'
+          storage['_token.drupal-password'] = 'Bearer newer'
+          return { data: '' }
+        }
+        return { data: {} }
+      })
+
+      await scheme({
+        endpoints: { logoutToken: '/session/logout/token' },
+      }).logout()
+
+      expect(reset).not.toHaveBeenCalled()
+      expect(storage['drupal-password.sign_in']).toBe('sign-in-new')
+      expect(storage['_token.drupal-password']).toBe('Bearer newer')
+      expect($auth.$storage.removeCookie).not.toHaveBeenCalled()
+      reset.mockRestore()
+    })
+  })
 })

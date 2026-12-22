@@ -14,7 +14,7 @@ import DrupalScheme from '../templates/drupal-scheme'
 jest.mock('~auth/runtime', () =>
   jest.requireActual('@nuxtjs/auth-next/dist/runtime')
 )
-import { createScheme, strategyOptions } from './lib/strategy'
+import { createScheme, strategyOptions, tokenResponse } from './lib/strategy'
 
 const NAME = 'drupal-authorization_code'
 
@@ -236,6 +236,112 @@ describe('Signing out', () => {
     ).toEqual(['logout-old'])
     // Its own tokens are still spent.
     expect(revocations().map(({ token }) => token)).toContain(access)
+  })
+
+  test('revokes the tokens a refresh rotated while it waited, and each token once', async () => {
+    // A request in this tab refreshed while Drupal ended the session. The
+    // pair it stored is this sign-in's too, and dropped unrevoked it would
+    // stay valid with nothing left to sign out of.
+    signIn()
+    const access = scheme.token.get().replace(/^Bearer /, '')
+    const refresh = scheme.refreshToken.get()
+    ctx.storage.setUniversal(`${NAME}.logout_token`, 'logout-123')
+    ctx.$auth.request.mockImplementation(async ({ url }) => {
+      if (url === '/user/logout?_format=json') {
+        scheme.token.set('Bearer rotated-access')
+        scheme.refreshToken.set('rotated-refresh')
+      }
+      return { data: {} }
+    })
+
+    await scheme.logout()
+
+    expect(
+      revocations().map(({ token, token_type_hint: hint }) => [hint, token])
+    ).toEqual([
+      ['access_token', access],
+      ['refresh_token', refresh],
+      ['access_token', 'rotated-access'],
+      ['refresh_token', 'rotated-refresh'],
+    ])
+  })
+
+  test('the callback marks a sign-in, and a refresh does not', async () => {
+    ctx.$auth.redirect = jest.fn()
+    ctx.$auth.request.mockResolvedValue(tokenResponse())
+    ctx.$auth.ctx.route = {
+      path: '/callback',
+      query: { code: 'abc' },
+      hash: '',
+    }
+
+    await scheme._handleCallback()
+    const marked = ctx.storage.getUniversal(`${NAME}.sign_in`)
+    expect(typeof marked).toBe('string')
+    expect(marked).not.toBe('')
+
+    ctx.$auth.request.mockResolvedValue(
+      tokenResponse({ access_token: 'refreshed' })
+    )
+    await scheme.refreshTokens()
+    expect(scheme.token.get()).toBe('Bearer refreshed')
+    expect(ctx.storage.getUniversal(`${NAME}.sign_in`)).toBe(marked)
+
+    ctx.$auth.request.mockResolvedValue(tokenResponse())
+    await scheme._handleCallback()
+    expect(ctx.storage.getUniversal(`${NAME}.sign_in`)).not.toBe(marked)
+  })
+
+  test('a callback that sets no token marks nothing', async () => {
+    ctx.$auth.redirect = jest.fn()
+    ctx.$auth.request.mockResolvedValue({ data: {} })
+    ctx.$auth.ctx.route = {
+      path: '/callback',
+      query: { code: 'abc' },
+      hash: '',
+    }
+
+    await scheme._handleCallback()
+
+    expect(ctx.storage.getUniversal(`${NAME}.sign_in`)).toBeFalsy()
+  })
+
+  test('leaves alone a sign-in that stored no logout token while it waited', async () => {
+    // A token-only sign-in writes no logout token, so only its marker shows
+    // it took the keys over. The marker is written at sign-in and never by
+    // a refresh, which changes the tokens just the same.
+    signIn()
+    ctx.storage.setUniversal(`${NAME}.sign_in`, 'sign-in-old')
+    ctx.storage.setUniversal(`${NAME}.logout_token`, 'logout-123')
+    const access = scheme.token.get().replace(/^Bearer /, '')
+    ctx.$auth.request.mockImplementation(async ({ url }) => {
+      if (url === '/user/logout?_format=json') {
+        ctx.storage.setUniversal(`${NAME}.sign_in`, 'sign-in-new')
+        scheme.token.set('Bearer newer')
+        scheme.refreshToken.set('newer-refresh')
+      }
+      return { data: {} }
+    })
+
+    await scheme.logout()
+
+    expect(ctx.$auth.reset).not.toHaveBeenCalled()
+    expect(scheme.token.get()).toBe('Bearer newer')
+    expect(ctx.storage.getUniversal(`${NAME}.sign_in`)).toBe('sign-in-new')
+    const spent = revocations().map(({ token }) => token)
+    expect(spent).toContain(access)
+    expect(spent).not.toContain('newer')
+    expect(spent).not.toContain('newer-refresh')
+  })
+
+  test('removes its own sign-in marker when it signs out', async () => {
+    signIn()
+    ctx.storage.setUniversal(`${NAME}.sign_in`, 'sign-in-old')
+
+    await scheme.logout()
+
+    expect(ctx.storage.getUniversal(`${NAME}.sign_in`)).toBeFalsy()
+    expect(ctx.residue().cookies[`auth.${NAME}.sign_in`]).toBeUndefined()
   })
 
   test('gives up on a login status or fallback request that never answers', async () => {

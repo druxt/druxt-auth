@@ -101,7 +101,9 @@ PASS('Content type applied.');
 TASK('Enabling druxt and simple_oauth.');
 // simple_oauth_password_grant is where Simple OAuth 6 keeps the password
 // grant, so the example's second Consumer has something to answer it.
-drush('pm:enable druxt simple_oauth simple_oauth_password_grant');
+// simple_oauth_revoke answers /oauth/revoke, so signing out can spend the
+// tokens rather than leave them valid until they expire.
+drush('pm:enable druxt simple_oauth simple_oauth_password_grant simple_oauth_revoke');
 drush('role:perm:add anonymous %s', 'access druxt resources');
 drush('config:set jsonapi.settings read_only 0');
 PASS('Modules enabled; JSON:API accepts writes.');
