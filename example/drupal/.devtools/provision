@@ -90,6 +90,22 @@ TASK('Running drush site:install standard.');
 drush('site:install standard --site-name=%s', 'druxt-auth example');
 PASS('Site installed.');
 
+// Drupal 11.5's `standard` profile installs only its admin theme. DruxtSite
+// renders Olivero's block regions, so install Olivero, which brings its own
+// block placements, and make it the default.
+TASK('Installing Olivero as the default theme.');
+drush('theme:install olivero');
+drush('config:set system.theme default olivero');
+PASS('Olivero installed.');
+
+// 11.5 also makes an admin-only welcome page the front page, which is a 403
+// for visitors. The listing at /node is now the `promoted_content` view, which
+// starts disabled.
+TASK('Setting /node as the front page.');
+drush('views:enable promoted_content');
+drush('config:set system.site page.front %s', '/node');
+PASS('Front page set.');
+
 // Drupal 11's standard profile no longer creates content types itself.
 // Article and Page ship as separate core recipes, and without them there are
 // no node bundles for the end-to-end run's data request to read.
