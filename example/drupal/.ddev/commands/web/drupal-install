@@ -10,6 +10,13 @@ composer install
 # Install a standard Drupal installation.
 drush -y site:install --site-name='quickstart-druxt-site' standard
 
+# Drupal 11.5's standard profile installs only its admin theme and an admin-only
+# front page, so set Olivero and the /node listing, as .devtools/provision does.
+drush -y theme:install olivero
+drush -y config:set system.theme default olivero
+drush -y views:enable promoted_content
+drush -y config:set system.site page.front /node
+
 # Enable the Druxt module.
 drush -y pm:enable druxt
 
